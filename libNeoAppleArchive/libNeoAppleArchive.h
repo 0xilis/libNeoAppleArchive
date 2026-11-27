@@ -127,7 +127,11 @@ NeoAAArchivePlain neo_aa_archive_plain_from_directory(const char *dirPath);
 int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPath);
 void neo_aa_extract_aar_to_path(const char *archivePath, const char *outputPath);
 
+#if defined(__clang__)
 __attribute__((used, always_inline)) static uint32_t internal_do_not_call_ez_make_field_key(char *buffer) {
+#else
+__attribute__((used, always_inline)) static __inline__ uint32_t internal_do_not_call_ez_make_field_key(char *buffer) {
+#endif
     return (uint32_t)buffer[0] << 24 | (uint32_t)buffer[1] << 16 | (uint32_t)buffer[2] << 8  | 0;
 }
 #define NEO_AA_FIELD_C(s) internal_do_not_call_ez_make_field_key(s)

@@ -693,7 +693,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
         size_t off = 0, 
                clusterSize = sizeof(struct aea_cluster_header) * 10, 
                segmentHeaderSize = 8 + checksumSizes[rootHeader->checksumAlgorithm];
-        int i = 0;
+        size_t i = 0;
         aea->clusters = malloc(clusterSize);
         if (!aea->clusters) {
             NEO_AA_ErrorHeapAlloc();
@@ -844,7 +844,8 @@ NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struc
     size_t off = 0, 
            clusterSize = sizeof(struct aea_cluster_header) * 10,
            clusterDataLen = aea->clusterDataLen;
-    int i = 0, isFinal = 0;
+    size_t i = 0;
+    int isFinal = 0;
     aea->clusters = malloc(clusterSize);
     if (!aea->clusters) {
         NEO_AA_ErrorHeapAlloc();
@@ -856,7 +857,7 @@ NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struc
         uint8_t* clusterKey = cluster_key(mainKey, i);
 
 #ifdef DEBUG
-        printf("clusterKey %d:\n", i);
+        printf("clusterKey %zu:\n", i);
         DumpHex(clusterKey, 32);
 #endif
 

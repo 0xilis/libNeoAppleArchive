@@ -57,7 +57,11 @@ int neo_aa_header_set_field_string_err(NeoAAHeader header, uint32_t key, size_t 
 #define PBZZ_MAGIC 0x7A7A6270 /* ZLIB */
 #define PBZM_MAGIC 0x6D7A6270 /* LZRAVEN */
 
-#define NEO_INTERNAL_API __attribute__((visibility ("hidden"))) 
+#if defined(__clang__)
+    #define NEO_INTERNAL_API __attribute__((visibility("hidden")))
+#else
+    #define NEO_INTERNAL_API
+#endif
 
 #ifdef __cplusplus
 }

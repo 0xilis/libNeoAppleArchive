@@ -83,6 +83,10 @@ NEO_INTERNAL_API void internal_do_not_call_apply_xattr_blob_to_fd(uint8_t *blob,
         blobPosition += xatItemSize;
     }
 #else
+    (void)blob;
+    (void)blobSize;
+    (void)fd;
+
     printf("libNeoAppleArchive does not support XAT parsing on non-macOS/Linux.\n");
 #endif
 }

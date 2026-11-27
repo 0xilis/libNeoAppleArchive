@@ -71,9 +71,9 @@ typedef enum {
 #define PADDING_KEY_INFO                         "AEA_PAK"
 
 static int checksumSizes[3] = {
-    0, // None
-    8, // Murmur64
-    0x20 // SHA-256
+    0, /* None */
+    8, /* Murmur64 */
+    0x20 /* SHA-256 */
 };
 
 #define IS_ENCRYPTED(x) (x != NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256)
@@ -97,7 +97,7 @@ struct __attribute__((packed)) aea_root_header {
 };
 
 struct aea_cluster_header {
-    // size: rootHeader->segmentsPerCluster
+    /* size: rootHeader->segmentsPerCluster */
     struct aea_segment_header* segments;
     uint8_t nextClusterHMAC[0x20];
 };
@@ -112,7 +112,7 @@ struct aea_segment_header {
      */
     uint8_t* hash;
     uint8_t segmentHMAC[0x20];
-    // size: compressedSize
+    /* size: compressedSize */
     uint8_t* segmentData;
 };
 
@@ -122,10 +122,10 @@ struct aea_segment_header {
 
 struct __attribute__((packed)) aea_archive {
     uint32_t magic;
-    uint32_t profileID: 24; // actually an uint24_t
+    uint32_t profileID: 24; /* actually an uint24_t */
     uint8_t scryptStrength;
     uint32_t authDataSize;
-    // size: authDataSize
+    /* size: authDataSize */
     uint8_t* authData;
     /* size: 
      * 128 for profile 0 (ECDSA-P256)
@@ -141,7 +141,7 @@ struct __attribute__((packed)) aea_archive {
     uint8_t* profileDependent;
     uint8_t keyDerivationSalt[0x20];
     uint8_t rootHeaderHMAC[0x20];
-    // size: 0x30
+    /* size: 0x30 */
     union {
         struct aea_root_header rootHeader;
         uint8_t encryptedRootHeader[0x30];
@@ -150,14 +150,14 @@ struct __attribute__((packed)) aea_archive {
     bool isEncrypted;
     union {
         struct {
-            size_t clusterDataLen; // data length of clusters for encrypted
-            // size: clusterDataLen
+            size_t clusterDataLen; /* data length of clusters for encrypted */
+            /* size: clusterDataLen */
             uint8_t* encryptedClusters;
         };
-        // size: TBD at runtime
+        /* size: TBD at runtime */
         struct {
-            size_t numClusters, // number of clusters that follow for decrypted
-                   innerDataLen; // length of data that is actually contained in the clusters -> segments
+            size_t numClusters, /* number of clusters that follow for decrypted */
+                   innerDataLen; /* length of data that is actually contained in the clusters -> segments */
             struct aea_cluster_header* clusters;
         };
     };
@@ -170,7 +170,7 @@ typedef struct aea_archive *NeoAEAArchive;
 typedef NeoAEAArchive NeoAEA;
 #endif
 
-// ======== starting from here: old struct definitions kept for compatibility reasons ========
+/* ======== starting from here: old struct definitions kept for compatibility reasons ======== */
 
 struct aea_old_segment_header {
     uint32_t originalSize;

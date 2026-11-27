@@ -49,7 +49,7 @@ unsigned int ecdsa_p256_signature_asn1_len(uint8_t *prologueSignature, size_t ma
         return 0;
     }
     uint8_t prologueSignatureRSize = prologueSignature[3];
-    if (prologueSignatureRSize+4 > prologueSignatureSize) {
+    if ((size_t)prologueSignatureRSize + 4 > prologueSignatureSize) {
         /*
          * Our R goes past the signature size!
          * Some funny business must be going on...
@@ -77,7 +77,7 @@ unsigned int ecdsa_p256_signature_asn1_len(uint8_t *prologueSignature, size_t ma
         return 0;
     }
     uint8_t prologueSignatureSSize = prologueSignature[1];
-    if (prologueSignatureSSize+prologueSignatureRSize+6 > prologueSignatureSize) {
+    if ((size_t)prologueSignatureSSize + prologueSignatureRSize + 6 > prologueSignatureSize) {
         /*
          * R|S goes past the signature size!
          * Some funny business must be going on...

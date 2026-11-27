@@ -1436,11 +1436,13 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
 
         int patIndex = neo_aa_header_get_field_key_index(header, NEO_AA_FIELD_C("PAT"));
 
+#if !defined(_WIN32) && !defined(WIN32)
         int modIndex = neo_aa_header_get_field_key_index(header, NEO_AA_FIELD_C("MOD"));
 
         int uidIndex = neo_aa_header_get_field_key_index(header, NEO_AA_FIELD_C("UID"));
 
         int gidIndex = neo_aa_header_get_field_key_index(header, NEO_AA_FIELD_C("GID"));
+#endif
 
         int datIndex = neo_aa_header_get_field_key_index(header, NEO_AA_FIELD_C("DAT"));
 
@@ -1516,11 +1518,11 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
 
         if (entryType == 'D') {
             /* directory */
-            uint64_t mode = modIndex >= 0 ? neo_aa_header_get_field_key_uint(header, modIndex) : 0755;
 
 #if defined(_WIN32) || defined(WIN32)
             if (mkdir(fullPath) < 0 && errno != EEXIST) {
 #else
+            uint64_t mode = modIndex >= 0 ? neo_aa_header_get_field_key_uint(header, modIndex) : 0755;
             if (mkdir(fullPath, (mode_t)mode) < 0 && errno != EEXIST) {
 #endif
                 result = -1;
