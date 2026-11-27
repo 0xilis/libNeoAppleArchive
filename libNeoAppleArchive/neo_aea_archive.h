@@ -122,7 +122,20 @@ struct aea_segment_header {
 
 struct __attribute__((packed)) aea_archive {
     uint32_t magic;
+#if defined(__clang__)
     uint32_t profileID: 24; /* actually an uint24_t */
+#else
+    /*
+     * TODO:
+     * Annoyingly, while building for Windows I discovered it seems that GCC does NOT allow defining to 24bits! Argh!
+     * As a workaround, I just treat the profile ID as a 16bit short and ignore the last 8bits on GCC.
+     * This is bad. If there are ever any profile IDs above USHRT_MAX, this will return an invalid profile ID.
+     * This shouldn't be that bad of an issue currently since there are currently only 0-6, but we should definitely
+     * change this in the future.
+     */
+    uint16_t profileID;
+    uint8_t reservedBecauseGCCAnnoying;
+#endif
     uint8_t scryptStrength;
     uint32_t authDataSize;
     /* size: authDataSize */
