@@ -5,12 +5,6 @@
  *  Created by Snoolie Keffaber on 2024/05/07.
  */
 
-/*
- * NOTE THAT THIS CODE IS WIP.
- * Do not use in public programs,
- * as calls are likely to change.
- */
-
 #ifndef EXCLUDE_AEA_SUPPORT
 
 #include "libNeoAppleArchive.h"
@@ -516,7 +510,7 @@ NEO_INTERNAL_API struct aea_segment_header new_partial_segment(uint8_t* decrypte
 
     /* to be initialized later */
     segment.segmentData = NULL;
-    bzero(segment.segmentHMAC, 0x20);
+    memset(segment.segmentHMAC, 0, 0x20);
 
     /* all fields initialized, return the segment */
     return segment;
@@ -1211,6 +1205,26 @@ uint8_t *neo_aea_extract_data(
                 }
             } else if (compressionAlgo == NEO_AEA_COMPRESSION_ZLIB) {
                 size_t originalSize = curSegmentHeader->originalSize;
+
+#if defined(_WIN32) || defined(WIN32)
+                /*
+                 * needs to be uLongf * or gcc wines when compiling for Windows/mingw
+                 *
+                 * TODO: there is probably a better way to do this
+                 */
+                uLongf originalSizeWindowsWorkaround = (uLongf)originalSize;
+                if (uncompress(
+                    &aeaData[dataOffset],
+                    &originalSizeWindowsWorkaround,
+                    curSegmentHeader->segmentData,
+                    curSegmentHeader->compressedSize
+                )) {
+                    NEO_AA_LogError("Failed to decompress ZLIB data\n");
+                    free(aeaData);
+                    return NULL;
+                }
+                originalSize = (size_t)originalSizeWindowsWorkaround;
+#else
                 if (uncompress(
                     &aeaData[dataOffset],
                     &originalSize,
@@ -1221,6 +1235,7 @@ uint8_t *neo_aea_extract_data(
                     free(aeaData);
                     return NULL;
                 }
+#endif
             } else if (compressionAlgo == NEO_AEA_COMPRESSION_LZRAVEN) {
                 /* LZRAVEN compressed */
                 decompressedBytes = lzraven_decode_buffer(
