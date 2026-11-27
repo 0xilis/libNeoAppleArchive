@@ -1,6 +1,19 @@
 buildDir = build
 CC = clang
-CFLAGS += -fPIC -Os -Wall -pedantic -Wextra -Ibuild/lzfse/include -Ibuild/libzbitmap/include -I/opt/homebrew/opt/openssl@3/include
+OS := $(shell if [ -n "$$OS" ]; then echo "$$OS"; else uname; fi)
+CFLAGS += -fPIC -Wall -pedantic -Wextra -Ibuild/lzfse/include -Ibuild/libzbitmap/include -I/opt/homebrew/opt/openssl@3/include
+
+DEBUG ?= 0
+
+ifeq ($(DEBUG), 1)
+ifeq ($(OS),Windows_NT) 
+  # AddressSanitizer not available on Windows under ucrt64
+else
+  CFLAGS += -g -fsanitize=address
+endif
+else
+  CFLAGS += -Os
+endif
 
 # Paths for lzfse
 LZFSE_DIR = libNeoAppleArchive/compression/lzfse
@@ -38,6 +51,7 @@ output: $(buildDir) $(libzbitmapBuildDir)
 		$(CC) -c libNeoAppleArchive/asn1parse.c -o build/obj/asn1parse.o $(CFLAGS); \
 	fi
 	@ar rcs build/usr/lib/libNeoAppleArchive.a build/obj/*.o
+	@ # TODO: Build shared libraries for Windows/Mac/Linux/Others
 
 $(libzbitmapBuildDir):
 	@echo "Creating libzbitmap Directory"
