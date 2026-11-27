@@ -1004,7 +1004,7 @@ void neo_aa_archive_plain_compress_write_path(NeoAAArchivePlain plain, int algor
 
 /* TODO: Experimental */
 /* Recursively archive directory contents */
-NEO_INTERNAL_API static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveItem *items, size_t *itemsCount, size_t *itemsMalloc, const char *basePath) {
+static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveItem *items, size_t *itemsCount, size_t *itemsMalloc, const char *basePath) {
     DIR *dir = opendir(dirPath);
     if (!dir) {
         NEO_AA_LogErrorF("Failed to open directory: %s\n", dirPath);
@@ -1176,7 +1176,7 @@ NEO_INTERNAL_API static int add_directory_contents_to_archive(const char *dirPat
     return 0;
 }
 
-NEO_INTERNAL_API static NeoAAArchivePlain internal_do_not_call_wrap_file_in_neo_aa(const char *inputPath) {
+static NeoAAArchivePlain internal_do_not_call_wrap_file_in_neo_aa(const char *inputPath) {
     NeoAAHeader header = neo_aa_header_create();
     if (!header) {
         NEO_AA_LogError("Failed to create header\n");
@@ -1295,7 +1295,7 @@ NeoAAArchivePlain neo_aa_archive_plain_from_directory(const char *dirPath) {
     return NULL;
 }
 
-NEO_INTERNAL_API static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const char *outputPath) {
+static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const char *outputPath) {
     if (!archivePath || !outputPath || !outputPath[0]) {
         NEO_AA_LogError("invalid path\n");
         return -1;

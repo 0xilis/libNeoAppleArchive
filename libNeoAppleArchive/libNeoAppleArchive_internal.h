@@ -25,11 +25,11 @@ uint32_t internal_do_not_call_flip_edian_32(uint32_t num);
  *
  * For more info, check docs/code-quality/EndOfAssert.md
  */
-#define NEO_AA_NullParamAssert(x) if (!x) {fprintf(stderr,"%s: invalid parameters.\n",__FUNCTION__);exit(1);};
+#define NEO_AA_NullParamAssert(x) if (!x) {fprintf(stderr,"%s: invalid parameters.\n",__func__);exit(1);};
 
-#define NEO_AA_LogError(msg) fprintf(stderr, "%s: %s", __FUNCTION__, msg);
+#define NEO_AA_LogError(msg) fprintf(stderr, "%s: %s", __func__, msg);
 /* Logs to stderr. printf-like. */
-#define NEO_AA_LogErrorF(fmt, ...) fprintf(stderr, "%s " fmt, __FUNCTION__, __VA_ARGS__);
+#define NEO_AA_LogErrorF(fmt, ...) fprintf(stderr, "%s " fmt, __func__, __VA_ARGS__);
 
 #define NEO_AA_UnsupportedKey(key) NEO_AA_LogErrorF("Unsupported field key for libNeoAppleArchive: %s\n",key)
 #define NEO_AA_AssertUnsupportedKey(key, unsupported) if (key == NEO_AA_FIELD_C(unsupported)) {NEO_AA_UnsupportedKey(unsupported);exit(1);};

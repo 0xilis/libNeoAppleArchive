@@ -88,7 +88,7 @@ NEO_INTERNAL_API int alloc_memcpy_bounds(void** dst, void* src, size_t n, void *
     return 1;
 }
 
-NEO_INTERNAL_API static void *hmac_derive(void *hkdf_key, void *data1, size_t data1Len, void *data2, size_t data2Len) {
+static void *hmac_derive(void *hkdf_key, void *data1, size_t data1Len, void *data2, size_t data2Len) {
     uint8_t *hmac = malloc(HMacSHA256Size);
     if (!hmac) {
         NEO_AA_ErrorHeapAlloc();
@@ -171,7 +171,7 @@ NEO_INTERNAL_API static void *hmac_derive(void *hkdf_key, void *data1, size_t da
     return hmac;
 }
 
-NEO_INTERNAL_API static int hmac_verify(void *hkdf_key, void *data1, size_t data1Len, void *data2, size_t data2Len, uint8_t *hmac) {
+static int hmac_verify(void *hkdf_key, void *data1, size_t data1Len, void *data2, size_t data2Len, uint8_t *hmac) {
     void *hmac2 = hmac_derive(hkdf_key, data1, data1Len, data2, data2Len);
     if (!hmac) {
         return -1;
@@ -189,7 +189,7 @@ NEO_INTERNAL_API static int hmac_verify(void *hkdf_key, void *data1, size_t data
     return isInvalid;
 }
 
-NEO_INTERNAL_API static void *do_hkdf(void *context, size_t contextLen, void *key, size_t outSize) {
+static void *do_hkdf(void *context, size_t contextLen, void *key, size_t outSize) {
     void *derivedKey = malloc(outSize);
     if (!derivedKey) {
         return NULL;
@@ -226,7 +226,7 @@ NEO_INTERNAL_API static void *do_hkdf(void *context, size_t contextLen, void *ke
 }
 
 /* Helper function to perform HKDF using OpenSSL */
-NEO_INTERNAL_API static int hkdf_extract_and_expand_helper(
+static int hkdf_extract_and_expand_helper(
     const uint8_t *salt, size_t salt_len,
     const uint8_t *key, size_t key_len,
     const uint8_t *info, size_t info_len,
@@ -285,7 +285,7 @@ NEO_INTERNAL_API static int hkdf_extract_and_expand_helper(
     return 1;
 }
 
-NEO_INTERNAL_API static int get_encoded_size(EVP_PKEY* pkey) {
+static int get_encoded_size(EVP_PKEY* pkey) {
     if (!pkey) {
         return 0;
     }
@@ -310,7 +310,7 @@ NEO_INTERNAL_API static int get_encoded_size(EVP_PKEY* pkey) {
     return used;
 }
 
-NEO_INTERNAL_API static int serialize_pubkey(EVP_PKEY* pkey, uint8_t* buf, size_t len) {
+static int serialize_pubkey(EVP_PKEY* pkey, uint8_t* buf, size_t len) {
     if (!pkey) {
         return 0;
     }
@@ -335,7 +335,7 @@ NEO_INTERNAL_API static int serialize_pubkey(EVP_PKEY* pkey, uint8_t* buf, size_
     return used;
 }
 
-NEO_INTERNAL_API static uint8_t *decrypt_AES_256_CTR(uint8_t* key, uint8_t* data, size_t dataSize) {
+static uint8_t *decrypt_AES_256_CTR(uint8_t* key, uint8_t* data, size_t dataSize) {
     const EVP_CIPHER* cipher = EVP_aes_256_ctr();
     uint8_t* decrypted = malloc(dataSize);
     if (!decrypted) {
@@ -367,7 +367,7 @@ NEO_INTERNAL_API static uint8_t *decrypt_AES_256_CTR(uint8_t* key, uint8_t* data
     return decrypted;
 }
 
-NEO_INTERNAL_API static uint8_t *get_password_key(
+static uint8_t *get_password_key(
     uint8_t* password, size_t passwordLen, 
     uint8_t* salt, size_t saltLen,
     uint64_t hardness
@@ -410,7 +410,7 @@ NEO_INTERNAL_API static uint8_t *get_password_key(
     return out;
 }
 
-NEO_INTERNAL_API static void *main_key(
+static void *main_key(
     NeoAEAArchive aea, 
     EVP_PKEY* senderPub, EVP_PKEY* recPriv, EVP_PKEY* sigPub, 
     uint8_t* symmKey, size_t symmKeySize
@@ -467,11 +467,11 @@ NEO_INTERNAL_API static void *main_key(
     return mainKey;
 }
 
-NEO_INTERNAL_API static void *password_key(uint8_t* mainKey, size_t keySize) {
+static void *password_key(uint8_t* mainKey, size_t keySize) {
     return do_hkdf(SCRYPT_KEY_INFO, 10, mainKey, keySize);
 }
 
-NEO_INTERNAL_API static void *root_header_key(uint8_t* mainKey, size_t keySize) {
+static void *root_header_key(uint8_t* mainKey, size_t keySize) {
     return do_hkdf(ROOT_HEADER_ENCRYPTED_KEY_INFO, 8, mainKey, keySize);
 }
 
@@ -520,7 +520,7 @@ NEO_INTERNAL_API struct aea_segment_header new_partial_segment(uint8_t* decrypte
     return segment;
 }
 
-NEO_INTERNAL_API static void free_segment(struct aea_segment_header* segment) {
+static void free_segment(struct aea_segment_header* segment) {
     if (!segment) {
         return;
     }
@@ -531,7 +531,7 @@ NEO_INTERNAL_API static void free_segment(struct aea_segment_header* segment) {
     *segment = (struct aea_segment_header){0};
 }
 
-NEO_INTERNAL_API static void free_clusters(struct aea_cluster_header* clusters, int numClusters, uint32_t segmentsPerCluster) {
+static void free_clusters(struct aea_cluster_header* clusters, int numClusters, uint32_t segmentsPerCluster) {
     if (!clusters) {
         return;
     }

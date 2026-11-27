@@ -389,7 +389,7 @@ size_t neo_aa_header_get_field_size(NeoAAHeader header, int index) {
     return header->fieldKeySizes[index];
 }
 
-NEO_INTERNAL_API static int neo_aa_header_add_field_uint_or_blob(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value, NeoAAFieldType fieldType) {
+static int neo_aa_header_add_field_uint_or_blob(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value, NeoAAFieldType fieldType) {
     if (!header) {
         NEO_AA_LogError("header is NULL\n");
         return -1;
@@ -482,7 +482,7 @@ NEO_INTERNAL_API static int neo_aa_header_add_field_uint_or_blob(NeoAAHeader hea
     return 0;
 }
 
-NEO_INTERNAL_API static int neo_aa_header_set_field_uint_or_blob(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value, NeoAAFieldType fieldType) {
+static int neo_aa_header_set_field_uint_or_blob(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value, NeoAAFieldType fieldType) {
     /* TODO: Add support for fixing encodedData with keys that become larger */
     if (!header) {
         NEO_AA_LogError("header is NULL\n");
@@ -841,7 +841,7 @@ void neo_aa_header_set_field_string(NeoAAHeader header, uint32_t key, size_t str
     neo_aa_header_set_field_string_err(header, key, stringSize, s);
 }
 
-NEO_INTERNAL_API static int neo_aa_header_add_field_timespec(NeoAAHeader header, uint32_t key, size_t fieldSize, time_t value) {
+static int neo_aa_header_add_field_timespec(NeoAAHeader header, uint32_t key, size_t fieldSize, time_t value) {
     if (!header) {
         NEO_AA_LogError("header is NULL\n");
         return -1;
