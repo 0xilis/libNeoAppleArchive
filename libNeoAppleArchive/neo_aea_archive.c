@@ -494,6 +494,10 @@ NEO_INTERNAL_API void *segment_key(uint8_t* clusterKey, int idx, size_t keySize)
 }
 
 NEO_INTERNAL_API struct aea_segment_header new_partial_segment(uint8_t* decryptedSegment, int checksumAlgorithm) {
+    if (checksumAlgorithm < 0 || checksumAlgorithm >= (int)(sizeof(checksumSizes) / sizeof(checksumSizes[0]))) {
+        NEO_AA_LogErrorF("invalid checksumAlgorithm: %d\n", checksumAlgorithm);
+        return (struct aea_segment_header){0};
+    }
     size_t checksumSize = checksumSizes[checksumAlgorithm];
     struct aea_old_segment_header* tmp = (struct aea_old_segment_header*)decryptedSegment;
     struct aea_segment_header segment = {
@@ -559,6 +563,7 @@ NEO_INTERNAL_API struct aea_cluster_header new_partial_cluster(uint8_t* decrypte
     for (int i = 0; i < numSegments; i++) {
         struct aea_segment_header segment = new_partial_segment(decryptedCluster, checksumAlgorithm);
         if (!memcmp(&segment, &emptySegment, sizeof(struct aea_segment_header))) {
+            NEO_AA_LogError("failed to make partial segment\n");
             for (int j = 0; j < i; j++) {
                 free_segment(&cluster.segments[j]);
             }
@@ -591,6 +596,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
     }
     if (encodedDataSize < 12) {
         NEO_AA_LogError("encodedDataSize too small\n");
+        free(aea);
         return 0;
     }
     memcpy(aea, encodedData, 12);
@@ -599,6 +605,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
     size_t authDataSize = aea->authDataSize;
     if (encodedDataSize < 12 + authDataSize) {
         NEO_AA_LogError("encodedDataSize too small\n");
+        free(aea);
         return 0;
     }
     if (!alloc_memcpy(&data, buf, authDataSize)) {
@@ -699,6 +706,15 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
                 rootHeader->segmentsPerCluster, 
                 rootHeader->checksumAlgorithm
             );
+            if (!cluster.segments) {
+                    NEO_AA_LogError("failed to make new partial cluster\n");
+                    free(aea->clusters);
+                    free(aea->profileDependent);
+                    free(aea->signature);
+                    free(aea->authData);
+                    free(aea);
+                    return NULL;
+            }
             off += segmentHeaderSize * rootHeader->segmentsPerCluster  // segment headers
                 +  0x20 * (1 + rootHeader->segmentsPerCluster); // HMACs
             
@@ -709,6 +725,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
                 int didMemcpy = alloc_memcpy_bounds(&tmp, &buf[off], segment->compressedSize, encodedData, encodedDataSize);
                 if (!didMemcpy) {
                     NEO_AA_LogError("failed to memcpy segment\n");
+                    free(aea->clusters);
                     free(aea->profileDependent);
                     free(aea->signature);
                     free(aea->authData);
