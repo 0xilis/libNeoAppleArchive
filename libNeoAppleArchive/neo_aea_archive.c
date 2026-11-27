@@ -553,6 +553,10 @@ NEO_INTERNAL_API static void free_clusters(struct aea_cluster_header* clusters, 
 NEO_INTERNAL_API struct aea_cluster_header new_partial_cluster(uint8_t* decryptedCluster, uint8_t* segmentMACs, int numSegments, int checksumAlgorithm) {
     struct aea_cluster_header cluster = (struct aea_cluster_header){0},
         errorCluster = cluster;
+    if (checksumAlgorithm < 0 || checksumAlgorithm >= (int)(sizeof(checksumSizes) / sizeof(checksumSizes[0]))) {
+        NEO_AA_LogErrorF("invalid checksumAlgorithm: %d\n", checksumAlgorithm);
+        return errorCluster;
+    }
     size_t segmentHeaderSize = checksumSizes[checksumAlgorithm] + 8;
     cluster.segments = malloc(numSegments * sizeof(struct aea_segment_header));
     if (!cluster.segments) {
@@ -609,7 +613,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
         return 0;
     }
     if (!alloc_memcpy(&data, buf, authDataSize)) {
-	free(aea);
+        free(aea);
         return NULL;
     }
     aea->authData = data;
@@ -825,12 +829,15 @@ NeoAEAArchive neo_aea_archive_with_path(const char *path) {
 
 // Cluster Decryption Routine
 /* 
-    During the execution of this function,
-    There is a possibility to use memory that is ~2x the file size
-    (one copy of the encrypted data, another of the decrypted)
-    Parallelization of decryption is possible given segment sizes
-        are precomputed beforehand.
-*/
+ *  During the execution of this function,
+ *  There is a possibility to use memory that is ~2x the file size
+ *  (one copy of the encrypted data, another of the decrypted)
+ *  Parallelization of decryption is possible given segment sizes
+ *      are precomputed beforehand.
+ *
+ *
+ * This function returns 1 on success and 0 on failure.
+ */
 NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struct aea_root_header* rootHeader, size_t segmentHeaderSize) {
     uint8_t* encryptedClusters = aea->encryptedClusters;
     size_t keySize = aea->profileID == NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256 ? 32 : 80;
@@ -873,6 +880,12 @@ NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struc
             rootHeader->segmentsPerCluster, 
             rootHeader->checksumAlgorithm
         );
+        if (!cluster.segments) {
+            NEO_AA_LogError("failed to make new partial cluster\n");
+            free_clusters(aea->clusters, i, rootHeader->segmentsPerCluster);
+            aea->clusters = NULL;
+            return 0;
+        }
         off += segmentHeaderSize * rootHeader->segmentsPerCluster  // segment headers
             +  0x20 * (1 + rootHeader->segmentsPerCluster); // HMACs
         free(decryptedCluster); // already copied into the cluster struct, no longer required
@@ -902,6 +915,7 @@ NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struc
                 free(cluster.segments);
 
                 free_clusters(aea->clusters, i, rootHeader->segmentsPerCluster);
+                aea->clusters = NULL;
 
                 aea->encryptedClusters = encryptedClusters;
                 free(clusterKey);
@@ -924,6 +938,7 @@ NEO_INTERNAL_API int decrypt_clusters(NeoAEAArchive aea, uint8_t* mainKey, struc
             if (!tmp) {
                 NEO_AA_ErrorHeapAlloc();
                 free_clusters(aea->clusters, i + 1, rootHeader->segmentsPerCluster);
+                aea->clusters = NULL;
                 aea->encryptedClusters = encryptedClusters;
                 return 0;
             }
