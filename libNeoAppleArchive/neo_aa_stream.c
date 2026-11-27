@@ -141,7 +141,11 @@ NEO_INTERNAL_API int neo_aa_make_parent_directories(const char *root,const char 
         if (*p == '/') {
             *p = '\0';
 
+#if defined(_WIN32) || defined(WIN32)
+            if (mkdir(fullPath) < 0 && errno != EEXIST) {
+#else
             if (mkdir(fullPath, 0755) < 0 && errno != EEXIST) {
+#endif
                 return -1;
             }
 

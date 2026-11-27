@@ -885,7 +885,18 @@ int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm
         compressed += sizeof(struct neo_pbzx_archived_directory_header);
 
         size_t compressedSize = archiveSize + 100 - sizeof(struct neo_pbzx_archived_directory_header);
+#if defined(_WIN32) || defined(WIN32)
+        /*
+         * needs to be uLongf * or gcc wines when compiling for Windows/mingw
+         *
+         * TODO: there is probably a better way to do this
+         */
+        uLongf compressedSizeWindowsWorkaround = (uLongf)compressedSize;
+        int ret = compress2(compressed, &compressedSizeWindowsWorkaround, (const Bytef *)buffer, archiveSize, Z_BEST_COMPRESSION);
+        compressedSize = (size_t)compressedSizeWindowsWorkaround;
+#else
         int ret = compress2(compressed, &compressedSize, (const Bytef *)buffer, archiveSize, Z_BEST_COMPRESSION);
+#endif
         if (ret != Z_OK) {
             NEO_AA_LogErrorF("zlib compression failed with error code %d\n", ret);
             free(buffer);
@@ -1034,8 +1045,11 @@ NEO_INTERNAL_API static int add_directory_contents_to_archive(const char *dirPat
          *  O_NOFOLLOW makes open() fail on symlinks...
          */
         int fd = open(fullPath, O_RDONLY | O_SYMLINK);
-#else
+#elif defined(O_NOFOLLOW)
         int fd = open(fullPath, O_RDONLY | O_NOFOLLOW);
+#else
+        /* Windows does not have symlinks thus compiling for mingw lacks O_NOFOLLOW */
+        int fd = open(fullPath, O_RDONLY);
 #endif
 
         struct stat fileStat;
@@ -1087,9 +1101,9 @@ NEO_INTERNAL_API static int add_directory_contents_to_archive(const char *dirPat
                 closedir(dir);
                 return result;
             }
+#if !(defined(_WIN32) || defined(WIN32))
         } else if (S_ISLNK(fileStat.st_mode)) {
             close(fd);
-#if !(defined(_WIN32) || defined(WIN32))
             /* Handle symlink */
             char symlinkTarget[1024];
             ssize_t len = readlink(fullPath, symlinkTarget, sizeof(symlinkTarget) - 1);
@@ -1330,7 +1344,11 @@ NEO_INTERNAL_API static int neo_aa_extract_raw_aar_to_path_err(const char *archi
     }
 
     /* create output directory if it doesn't already exist */
+#if defined(_WIN32) || defined(WIN32)
+    if (mkdir(outputPath) < 0 && errno != EEXIST) {
+#else
     if (mkdir(outputPath, 0755) < 0 && errno != EEXIST) {
+#endif
         fclose(archive);
         NEO_AA_LogError("failed to create output directory\n");
         return -1;
@@ -1500,8 +1518,11 @@ NEO_INTERNAL_API static int neo_aa_extract_raw_aar_to_path_err(const char *archi
             /* directory */
             uint64_t mode = modIndex >= 0 ? neo_aa_header_get_field_key_uint(header, modIndex) : 0755;
 
-            if (mkdir(fullPath, (mode_t)mode) < 0 &&
-                errno != EEXIST) {
+#if defined(_WIN32) || defined(WIN32)
+            if (mkdir(fullPath) < 0 && errno != EEXIST) {
+#else
+            if (mkdir(fullPath, (mode_t)mode) < 0 && errno != EEXIST) {
+#endif
                 result = -1;
             }
 
@@ -1641,9 +1662,20 @@ NEO_INTERNAL_API static int neo_aa_extract_raw_aar_to_path_err(const char *archi
                 if (!target) {
                     result = -1;
                 } else {
+#if defined(_WIN32) || defined(WIN32)
+                    /*
+                     * TODO:
+                     *
+                     * Windows does not support symlink(), so as a workaround we just... don't symlink. This is bad.
+                     * If the archive has items that depend on said symlink, this will make it not work.
+                     * Think of something better later, but I cannot really at this time.
+                     */
+                    printf("We're on Windows, so symlink() doesn't exist. Not symlinking and praying to god everything still extracts correctly...\n");
+#else
                     if (symlink(target, fullPath) < 0) {
                         result = -1;
                     }
+#endif
 
                     free(target);
                 }
