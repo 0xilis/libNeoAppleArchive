@@ -17,6 +17,7 @@
 #pragma clang diagnostic pop
 #include <libzbitmap.h>
 #include <zlib.h>
+#include <lzma.h>
 #include "compression/lzraven/lzraven.h"
 #include <assert.h>
 #include <openssl/aes.h>
@@ -1282,6 +1283,40 @@ uint8_t *neo_aea_extract_data(
                     free(aeaData);
                     return NULL;
                 }
+            } else if (compressionAlgo == NEO_AEA_COMPRESSION_LZMA) {
+                /* LZMA compressed */
+
+                lzma_stream strm = LZMA_STREAM_INIT;
+
+                lzma_ret ret = lzma_auto_decoder(&strm, UINT64_MAX, 0);
+
+                if (ret != LZMA_OK) {
+                    NEO_AA_LogError("Failed to initialize LZMA decoder\n");
+                    lzma_end(&strm);
+                    free(aeaData);
+                    return NULL;
+                }
+
+                strm.next_in = curSegmentHeader->segmentData;
+                strm.avail_in = curSegmentHeader->compressedSize;
+
+                strm.next_out = &aeaData[dataOffset];
+                strm.avail_out = curSegmentHeader->originalSize;
+
+                ret = lzma_code(&strm, LZMA_FINISH);
+
+                decompressedBytes = (size_t)strm.total_out;
+
+                if (ret != LZMA_STREAM_END || decompressedBytes != curSegmentHeader->originalSize || strm.avail_in != 0) {
+
+                    NEO_AA_LogError("Failed to decompress LZMA data\n");
+
+                    lzma_end(&strm);
+                    free(aeaData);
+                    return NULL;
+                }
+
+                lzma_end(&strm);
             } else {
                 /* Not yet supported */
                 NEO_AA_LogErrorF("Compression algorithm '%c' not yet supported\n", compressionAlgo);
