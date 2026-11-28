@@ -508,7 +508,7 @@ NEO_INTERNAL_API struct aea_segment_header new_partial_segment(uint8_t* decrypte
         .compressedSize = tmp->compressedSize
     };
     
-    void *tmpBuf;
+    void *tmpBuf = NULL;
     if (!alloc_memcpy(&tmpBuf, &decryptedSegment[8], checksumSize)) {
         NEO_AA_ErrorHeapAlloc();
         return (struct aea_segment_header){0};
