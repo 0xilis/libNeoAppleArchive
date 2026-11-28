@@ -27,6 +27,8 @@
 #include <openssl/core_names.h>
 #include "asn1parse.h"
 
+#define strnlen2 internal_do_not_call_strnlen
+
 #define HMacSHA256Size 32
 
 #ifdef DEBUG
@@ -794,7 +796,7 @@ NeoAEAArchive neo_aea_with_path(const char *path) {
         NEO_AA_LogError("neo_aea_with_path was fed NULL path\n");
         return 0;
     }
-    if (strlen(path) > 1024) {
+    if (strnlen2(path, 1025) > 1024) {
         NEO_AA_LogError("path should not exceed 1024 characters\n");
         return 0;
     }
@@ -803,9 +805,20 @@ NeoAEAArchive neo_aea_with_path(const char *path) {
         NEO_AA_LogError("failed to open path\n");
         return 0;
     }
-    fseek(fp, 0, SEEK_END);
-    size_t encodedDataSize = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
+    if (fseeko(fp, 0, SEEK_END) != 0) {
+        NEO_AA_LogError("reached SEEK_END\n");
+        fclose(fp);
+        return NULL;
+    }
+
+    off_t fileSize = ftello(fp);
+
+    if (fileSize < 0 || fseeko(fp, 0, SEEK_SET) != 0) {
+        NEO_AA_LogError("file size is smaller\n");
+        fclose(fp);
+        return NULL;
+    }
+    size_t encodedDataSize = (size_t)fileSize;
     uint8_t *encodedData = malloc(encodedDataSize);
     /* copy bytes to buffer */
     size_t bytesRead = fread(encodedData, 1, encodedDataSize, fp);

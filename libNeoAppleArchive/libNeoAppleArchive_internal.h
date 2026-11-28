@@ -46,6 +46,7 @@ int internal_do_not_call_inflate(const void *src, int srcLen, void *dst, int dst
 int internal_do_not_call_inflate_stream(FILE *src, FILE *dst, uint64_t compressedSize);
 int internal_do_not_call_inflate_stream(FILE *src, FILE *dst, uint64_t compressedSize);
 int internal_do_not_call_lzma_stream(FILE *src, FILE *dst, uint64_t archiveSize);
+size_t internal_do_not_call_strnlen(const char *s, size_t maxlen);
 
 int neo_aa_header_set_field_uint_err(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value); /* from neo_aa_header.c */
 int neo_aa_header_set_field_blob_err(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t blobSize); /* from neo_aa_header.c */

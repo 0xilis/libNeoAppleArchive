@@ -561,6 +561,20 @@ cleanup:
     return result;
 }
 
+/* 
+ * As strnlen is not part of ISO C, I've decided it's best to
+ * have the implementation be in the library itself.
+ */
+NEO_INTERNAL_API size_t internal_do_not_call_strnlen(const char *s, size_t maxlen) {
+    size_t len = 0;
+
+    while (len < maxlen && s[len] != '\0') {
+        len++;
+    }
+
+    return len;
+}
+
 __attribute__((used)) void internal_do_not_call_neo_aa_thanks(void) {
     printf("libNeoAppleArchive is a creation of Snoolie K and is a work of love from years of reversing, dating back to 2023. Thank you for using, and I hope you like this library. :')\n");
 }
