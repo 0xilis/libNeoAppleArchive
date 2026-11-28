@@ -143,6 +143,9 @@ __attribute__((used, always_inline)) static __inline__ uint32_t internal_do_not_
 #define NEO_AA_COMPRESSION_ZLIB 0x505
 #define NEO_AA_COMPRESSION_LZBITMAP 0x702
 #define NEO_AA_COMPRESSION_LZRAVEN 0xD05
+#define NEO_AA_COMPRESSION_LZMA 0x306
+#define NEO_AA_COMPRESSION_LZ4 0x100
+#define NEO_AA_COMPRESSION_LZ4_RAW 0x101
 #endif
 
 /* Shortened names */

@@ -5,7 +5,7 @@ Cross-compat library for parsing Apple Archive and Apple Encrypted Archive.
 Functions for messing around with headers, extracting, and archiving apple archives. There are functions for manually creating apple archives (or modifying existing ones), as well as convienience functions. YAA is also supported, as it is just legacy Apple Archive, and all YAA files are just Apple Archives with a different magic essentially.
 
 ### Roadmap
-- [ ] Support all compression types for Apple Archive (partially complete)
+- [ ] Support all compression types for Apple Archive (partially complete, only LZ4 is currently unimplemented)
 - [x] Support AEA, at least the `AEA_PROFILE__HKDF_SHA256_HMAC__NONE__ECDSA_P256` and `AEA_PROFILE__HKDF_SHA256_AESCTR_HMAC__SYMMETRIC__NONE` profiles.
 - [x] Convienience functions for archiving / extracting files and directories.
 - [ ] Multi-threadded support
@@ -16,7 +16,7 @@ Functions for messing around with headers, extracting, and archiving apple archi
 ### Compatibility
 - Most Darwin Operating Systems (macOS, iOS, watchOS, visionOS etc.) 
 - Linux
-- MinGW for Windows
+- Windows (via MSYS2's UCRT64 environment)
 - FreeBSD (Untested on latest)
 
 # Contributing
@@ -25,7 +25,7 @@ Any/all contributions are welcome, no matter how small or large!
 
 If you are currently unsure of what to contribute, here are some easy targets:
 
-- Implementing LZ4, LZMA, and LZVN should be easy. Just keep in mind to maintain Linux support with this. You do not need to test on Windows, although it would be nice if you are able.
+- Implementing LZ4 should be easy. Just keep in mind to maintain Linux support with this. You do not need to test on Windows, although it would be nice if you are able.
 - Include Swift Package Manager support
 - Some functions do not have docs or could use better documentation, as well as no good "welcome to the library!" doc which just generally shows how to use the library.
 - The current Makefile isn't so great and only outputs builds for the current platform the user is running on. Rah! Bad! This should be changed.

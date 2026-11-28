@@ -3,6 +3,11 @@ CC = clang
 OS := $(shell if [ -n "$$OS" ]; then echo "$$OS"; else uname; fi)
 CFLAGS += -fPIC -Wall -pedantic -Wextra -Ibuild/lzfse/include -Ibuild/libzbitmap/include -I/opt/homebrew/opt/openssl@3/include
 
+# Paths for LZMA
+LZMA_CFLAGS ?= $(shell pkg-config --cflags liblzma 2>/dev/null)
+
+CFLAGS += $(LZMA_CFLAGS)
+
 DEBUG ?= 0
 
 ifeq ($(DEBUG), 1)

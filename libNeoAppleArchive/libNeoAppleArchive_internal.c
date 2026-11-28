@@ -9,6 +9,7 @@
 #include "libNeoAppleArchive_internal.h"
 #include "neo_aa_stream.h"
 #include <zlib.h>
+#include <lzma.h>
 
 NEO_INTERNAL_API uint32_t internal_do_not_call_flip_edian_32(uint32_t num) {
     return ((num>>24)&0xff) | ((num<<8)&0xff0000) | ((num>>8)&0xff00) | ((num<<24)&0xff000000);
@@ -353,6 +354,210 @@ cleanup:
     inflateEnd(&strm);
     free(inBuffer);
     free(outBuffer);
+    return result;
+}
+
+
+#define NEO_AA_LZMA_BUFFER_SIZE (1024 * 1024)
+#define NEO_AA_LZMA_MEMLIMIT (256ULL * 1024 * 1024)
+
+/* Read an unsigned 64-bit big-endian integer. */
+static uint64_t neo_aa_read_be64(const uint8_t *data) {
+    return ((uint64_t)data[0] << 56) |
+           ((uint64_t)data[1] << 48) |
+           ((uint64_t)data[2] << 40) |
+           ((uint64_t)data[3] << 32) |
+           ((uint64_t)data[4] << 24) |
+           ((uint64_t)data[5] << 16) |
+           ((uint64_t)data[6] << 8)  |
+           ((uint64_t)data[7]);
+}
+
+NEO_INTERNAL_API int internal_do_not_call_lzma_stream(FILE *src, FILE *dst, uint64_t archiveSize) {
+    uint8_t header[12];
+    uint8_t chunkHeader[16];
+
+    uint8_t *inBuffer = NULL;
+    uint8_t *outBuffer = NULL;
+
+    int result = -1;
+
+    if (!src || !dst || archiveSize < sizeof(header)) {
+        return -1;
+    }
+
+    inBuffer = malloc(NEO_AA_LZMA_BUFFER_SIZE);
+    outBuffer = malloc(NEO_AA_LZMA_BUFFER_SIZE);
+
+    if (!inBuffer || !outBuffer) {
+        goto cleanup;
+    }
+
+    /* PBZX file header. */
+    if (neo_aa_read_exact(src, header, sizeof(header))) {
+        goto cleanup;
+    }
+
+    if (memcmp(header, "pbzx", 4) != 0) {
+        goto cleanup;
+    }
+
+    /* The block size is informational, not a chunk count. */
+    uint64_t blockSize = neo_aa_read_be64(header + 4);
+
+    if (!blockSize) {
+        goto cleanup;
+    }
+
+    uint64_t remaining = archiveSize - sizeof(header);
+
+    while (remaining > 0) {
+        if (remaining < sizeof(chunkHeader)) {
+            goto cleanup;
+        }
+
+        if (neo_aa_read_exact(src, chunkHeader, sizeof(chunkHeader))) {
+            goto cleanup;
+        }
+
+        remaining -= sizeof(chunkHeader);
+
+        uint64_t uncompressedSize = neo_aa_read_be64(chunkHeader);
+        uint64_t compressedSize = neo_aa_read_be64(chunkHeader + 8);
+
+        if (!uncompressedSize || !compressedSize || compressedSize > remaining) {
+            goto cleanup;
+        }
+
+        /*
+         * Uncompressed PBZX chunk.
+         * A chunk is stored directly when both sizes are equal.
+         */
+        if (compressedSize == uncompressedSize) {
+            uint64_t chunkRemaining = compressedSize;
+
+            while (chunkRemaining > 0) {
+                size_t amount;
+                if (chunkRemaining > NEO_AA_LZMA_BUFFER_SIZE) {
+                    amount = NEO_AA_LZMA_BUFFER_SIZE;
+                } else {
+                    amount = (size_t)chunkRemaining;
+                }
+
+                if (neo_aa_read_exact(src, inBuffer, amount)) {
+                    goto cleanup;
+                }
+
+                if (fwrite(inBuffer, 1, amount, dst) != amount) {
+                    goto cleanup;
+                }
+
+                chunkRemaining -= amount;
+            }
+
+            remaining -= compressedSize;
+            continue;
+        }
+
+        /*
+         * Compressed PBZX chunk.
+         * Each chunk contains its own independent XZ stream.
+         */
+        lzma_stream strm = LZMA_STREAM_INIT;
+
+        lzma_ret lzret = lzma_stream_decoder(&strm, NEO_AA_LZMA_MEMLIMIT, 0);
+
+        if (lzret != LZMA_OK) {
+            lzma_end(&strm);
+            goto cleanup;
+        }
+
+        uint64_t compressedRemaining = compressedSize;
+        uint64_t decompressedTotal = 0;
+
+        int chunkFailed = 0;
+        int streamEnded = 0;
+
+        while (!streamEnded) {
+            if (strm.avail_in == 0 && compressedRemaining > 0) {
+                size_t amount;
+                if (compressedRemaining > NEO_AA_LZMA_BUFFER_SIZE) {
+                    amount = NEO_AA_LZMA_BUFFER_SIZE;
+                } else {
+                    amount = (size_t)compressedRemaining;
+                }
+
+                if (neo_aa_read_exact(src, inBuffer, amount)) {
+                    chunkFailed = 1;
+                    break;
+                }
+
+                compressedRemaining -= amount;
+
+                strm.next_in = inBuffer;
+                strm.avail_in = (size_t)amount;
+            }
+
+            strm.next_out = outBuffer;
+            strm.avail_out = NEO_AA_LZMA_BUFFER_SIZE;
+
+            lzma_action action;
+            if (compressedRemaining == 0 && strm.avail_in == 0) {
+                action = LZMA_FINISH;
+            } else {
+                action = LZMA_RUN;
+            }
+
+            lzret = lzma_code(&strm, action);
+
+            size_t produced = NEO_AA_LZMA_BUFFER_SIZE - strm.avail_out;
+
+            if ((uint64_t)produced > uncompressedSize - decompressedTotal) {
+                chunkFailed = 1;
+                break;
+            }
+
+            if (produced && fwrite(outBuffer, 1, produced, dst) != produced) {
+                chunkFailed = 1;
+                break;
+            }
+
+            decompressedTotal += produced;
+
+            if (lzret == LZMA_STREAM_END) {
+                streamEnded = 1;
+            } else if (lzret != LZMA_OK) {
+                chunkFailed = 1;
+                break;
+            } else if (action == LZMA_FINISH && produced == 0 && strm.avail_out != 0) {
+                chunkFailed = 1;
+                break;
+            }
+        }
+
+        /*
+         * Require exact input consumption and exact output size.
+         * This also rejects trailing bytes after an XZ stream.
+         */
+        if (!chunkFailed && (decompressedTotal != uncompressedSize || compressedRemaining != 0 || strm.avail_in != 0)) {
+            chunkFailed = 1;
+        }
+
+        lzma_end(&strm);
+
+        if (chunkFailed) {
+            goto cleanup;
+        }
+
+        remaining -= compressedSize;
+    }
+
+    result = 0;
+
+cleanup:
+    free(inBuffer);
+    free(outBuffer);
+
     return result;
 }
 
