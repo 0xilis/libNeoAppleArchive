@@ -63,6 +63,14 @@ void DumpHex(const void* data, size_t size) {
 #endif
 
 NEO_INTERNAL_API int alloc_memcpy(void** dst, void* src, size_t n) {
+    if (n == 0) {
+        /*
+         * If we ever get called with 0 size, set to NULL to prevent
+         * a possible infoleak in case the caller didn't initialize dst
+         */
+        *dst = NULL;
+        return 0;
+    }
     *dst = malloc(n);
     if (!*dst) {
         return 0;
@@ -77,10 +85,19 @@ NEO_INTERNAL_API int alloc_memcpy_bounds(void** dst, void* src, size_t n, void *
      *
      * bounds check at current position in buf before alloc_memcpy
      */
+    if (n == 0) {
+        /*
+         * If we ever get called with 0 size, set to NULL to prevent
+         * a possible infoleak in case the caller didn't initialize dst
+         */
+        *dst = NULL;
+        return 0;
+    }
     size_t posInBuf = (const unsigned char*)src - (const unsigned char*)start;
     /* checking both posInBuf and posInBuf+n just in case +n has us overflow */
     if (posInBuf > bufSize || n > bufSize - posInBuf) {
         NEO_AA_LogError("size goes past buffer bounds\n");
+        *dst = NULL;
         return 0;
     }
     *dst = malloc(n);
