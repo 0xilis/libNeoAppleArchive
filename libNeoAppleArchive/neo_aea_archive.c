@@ -77,7 +77,7 @@ NEO_INTERNAL_API int alloc_memcpy_bounds(void** dst, void* src, size_t n, void *
      */
     size_t posInBuf = (const unsigned char*)src - (const unsigned char*)start;
     /* checking both posInBuf and posInBuf+n just in case +n has us overflow */
-    if (posInBuf + n > bufSize || posInBuf > bufSize) {
+    if (posInBuf > bufSize || n > bufSize - posInBuf) {
         NEO_AA_LogError("size goes past buffer bounds\n");
         return 0;
     }
@@ -174,7 +174,7 @@ static void *hmac_derive(void *hkdf_key, void *data1, size_t data1Len, void *dat
 
 static int hmac_verify(void *hkdf_key, void *data1, size_t data1Len, void *data2, size_t data2Len, uint8_t *hmac) {
     void *hmac2 = hmac_derive(hkdf_key, data1, data1Len, data2, data2Len);
-    if (!hmac) {
+    if (!hmac || !hmac2) {
         return -1;
     }
     int isInvalid = memcmp(hmac, hmac2, 32);
@@ -1224,14 +1224,12 @@ uint8_t *neo_aea_extract_data(
                     return NULL;
                 }
             } else if (compressionAlgo == NEO_AEA_COMPRESSION_LZBITMAP) {
-                size_t unused;
-                (void)unused;
                 if (zbm_decompress(
                     &aeaData[dataOffset],
                     curSegmentHeader->originalSize, 
                     curSegmentHeader->segmentData,
                     curSegmentHeader->compressedSize,
-                    &unused
+                    &decompressedBytes
                 )) {
                     NEO_AA_LogError("Failed to decompress LZBITMAP data\n");
                     free(aeaData);
@@ -1270,6 +1268,7 @@ uint8_t *neo_aea_extract_data(
                     return NULL;
                 }
 #endif
+                decompressedBytes = originalSize;
             } else if (compressionAlgo == NEO_AEA_COMPRESSION_LZRAVEN) {
                 /* LZRAVEN compressed */
                 decompressedBytes = lzraven_decode_buffer(
@@ -1355,7 +1354,7 @@ uint8_t *neo_aea_archive_extract_data(
 NeoAAArchivePlain neo_aa_archive_plain_with_neo_aea_archive(NeoAEAArchive aea) {
     size_t aarSize;
     uint8_t *encodedAppleArchive = neo_aea_extract_data(aea, &aarSize, NULL, 0, NULL, 0, NULL, 0);
-    if (encodedAppleArchive) {
+    if (!encodedAppleArchive) {
         NEO_AA_LogError("could not extract data from aea\n");
         return 0;
     }
