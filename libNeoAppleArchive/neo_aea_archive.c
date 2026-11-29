@@ -578,7 +578,7 @@ NEO_INTERNAL_API struct aea_cluster_header new_partial_cluster(uint8_t* decrypte
         return errorCluster;
     }
     size_t segmentHeaderSize = checksumSizes[checksumAlgorithm] + 8;
-    cluster.segments = malloc(numSegments * sizeof(struct aea_segment_header));
+    cluster.segments = calloc(1, numSegments * sizeof(struct aea_segment_header));
     if (!cluster.segments) {
         NEO_AA_ErrorHeapAlloc();
         return errorCluster;
@@ -714,7 +714,7 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
                clusterSize = sizeof(struct aea_cluster_header) * 10, 
                segmentHeaderSize = 8 + checksumSizes[rootHeader->checksumAlgorithm];
         size_t i = 0;
-        aea->clusters = malloc(clusterSize);
+        aea->clusters = calloc(1, clusterSize);
         if (!aea->clusters) {
             NEO_AA_ErrorHeapAlloc();
             free(aea);
@@ -1372,6 +1372,273 @@ uint8_t *neo_aea_archive_extract_data(
     uint8_t* password, size_t passwordSize
 ) {
     return neo_aea_extract_data(aea, size, recPriv, signaturePub, symmKey, symmKeySize, password, passwordSize);
+}
+
+static int aea_read_exact(FILE *fp, void *buffer, size_t length) {
+    return length == 0 || fread(buffer, 1, length, fp) == length;
+}
+
+static int aea_skip_exact(FILE *fp, uint64_t length) {
+    uint8_t scratch[4096];
+    while (length) {
+        size_t amount = length > sizeof(scratch) ? sizeof(scratch) : (size_t)length;
+        if (!aea_read_exact(fp, scratch, amount)) {
+            return 0;
+        }
+        length -= amount;
+    }
+    return 1;
+}
+
+static uint32_t aea_read_le32(const uint8_t *p) {
+    return (uint32_t)p[0]
+        | ((uint32_t)p[1] << 8)
+        | ((uint32_t)p[2] << 16)
+        | ((uint32_t)p[3] << 24);
+}
+
+static int aea_write_exact(FILE *fp, const void *buffer, size_t length) {
+    return length == 0 || fwrite(buffer, 1, length, fp) == length;
+}
+
+static int aea_stream_decode_segment(
+    FILE *output,
+    const uint8_t *compressed,
+    uint32_t compressedSize,
+    uint32_t originalSize,
+    uint8_t compressionAlgorithm
+) {
+    uint8_t *decoded = NULL;
+    size_t decodedSize = 0;
+
+    if (!compressedSize || !originalSize) {
+        return 0;
+    }
+
+    decoded = (uint8_t *)malloc(originalSize);
+    if (!decoded) {
+        NEO_AA_ErrorHeapAlloc();
+        return 0;
+    }
+
+    if (compressionAlgorithm == NEO_AEA_COMPRESSION_NONE || compressedSize == originalSize) {
+        if (compressedSize != originalSize) {
+            free(decoded);
+            return 0;
+        }
+        memcpy(decoded, compressed, originalSize);
+        decodedSize = originalSize;
+    } else if (compressionAlgorithm == NEO_AEA_COMPRESSION_LZFSE) {
+        decodedSize = lzfse_decode_buffer(decoded, originalSize, compressed, compressedSize, NULL);
+    } else if (compressionAlgorithm == NEO_AEA_COMPRESSION_LZBITMAP) {
+        if (zbm_decompress(decoded, originalSize, compressed, compressedSize, &decodedSize) != 0) {
+            decodedSize = 0;
+        }
+    } else if (compressionAlgorithm == NEO_AEA_COMPRESSION_ZLIB) {
+        uLongf outputLength = (uLongf)originalSize;
+        if (uncompress(decoded, &outputLength, compressed, (uLong)compressedSize) == Z_OK) {
+            decodedSize = (size_t)outputLength;
+        }
+    } else if (compressionAlgorithm == NEO_AEA_COMPRESSION_LZRAVEN) {
+        decodedSize = lzraven_decode_buffer(decoded, originalSize, compressed, compressedSize);
+    } else if (compressionAlgorithm == NEO_AEA_COMPRESSION_LZMA) {
+        lzma_stream stream = LZMA_STREAM_INIT;
+        lzma_ret result = lzma_auto_decoder(&stream, 256ULL * 1024 * 1024, 0);
+        if (result == LZMA_OK) {
+            stream.next_in = compressed;
+            stream.avail_in = compressedSize;
+            stream.next_out = decoded;
+            stream.avail_out = originalSize;
+            result = lzma_code(&stream, LZMA_FINISH);
+            if (result == LZMA_STREAM_END && stream.avail_in == 0 && stream.total_out == originalSize) {
+                decodedSize = originalSize;
+            }
+            lzma_end(&stream);
+        }
+    }
+
+    int success = decodedSize == originalSize && aea_write_exact(output, decoded, decodedSize);
+    free(decoded);
+    return success;
+}
+
+/*
+ * neo_aea_extract_to_path
+ *
+ * NOTE: This function is unfinished and only currently
+ * supports AEAProfile 0.
+ */
+int neo_aea_extract_to_path(
+    const char *inputPath,
+    const char *outputPath,
+    EVP_PKEY *recPriv,
+    EVP_PKEY *signaturePub,
+    uint8_t *symmKey, size_t symmKeySize,
+    uint8_t *password, size_t passwordSize
+) {
+    enum {
+        AEA_FIXED_HEADER_SIZE = 12,
+        AEA_PROFILE0_SIGNATURE_SIZE = 128,
+        AEA_PROFILE0_KEY_SEED_SIZE = 32,
+        AEA_PROFILE0_PRE_ROOT_SIZE = 0x90,
+        AEA_SHA256_SEGMENT_HEADER_SIZE = 40,
+        AEA_HMAC_SIZE = 32,
+        AEA_MAX_SEGMENT_SIZE = 64 * 1024 * 1024,
+        AEA_MAX_SEGMENTS_PER_CLUSTER = 4096
+    };
+
+    FILE *input = NULL;
+    FILE *output = NULL;
+    uint8_t fixedHeader[AEA_FIXED_HEADER_SIZE];
+    uint8_t preRoot[AEA_PROFILE0_PRE_ROOT_SIZE];
+    struct aea_root_header rootHeader;
+    uint8_t *clusterHeaders = NULL;
+    uint8_t *clusterHMACs = NULL;
+    uint8_t *compressed = NULL;
+    uint64_t totalWritten = 0;
+    int result = -1;
+
+    /* Keeping these args for future implementation of profile 1-5, this just does profile 0 for now :/ */
+    (void)recPriv;
+    (void)signaturePub;
+    (void)symmKey;
+    (void)symmKeySize;
+    (void)password;
+    (void)passwordSize;
+
+    if (!inputPath || !outputPath || !inputPath[0] || !outputPath[0] ||
+        strcmp(inputPath, outputPath) == 0) {
+        NEO_AA_LogError("invalid input or output path\n");
+        return -1;
+    }
+
+    input = fopen(inputPath, "rb");
+    if (!input) {
+        NEO_AA_LogError("failed to open AEA input file\n");
+        goto cleanup;
+    }
+
+    if (!aea_read_exact(input, fixedHeader, sizeof(fixedHeader))) {
+        NEO_AA_LogError("truncated AEA fixed header\n");
+        goto cleanup;
+    }
+
+    uint32_t profileID = (uint32_t)fixedHeader[4]
+                       | ((uint32_t)fixedHeader[5] << 8)
+                       | ((uint32_t)fixedHeader[6] << 16);
+    uint32_t authDataSize = aea_read_le32(&fixedHeader[8]);
+    if (profileID != NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256) {
+        NEO_AA_LogError("streaming extraction currently supports AEAProfile 0 only\n");
+        goto cleanup;
+    }
+
+    if (!aea_skip_exact(input, authDataSize) || !aea_skip_exact(input, AEA_PROFILE0_SIGNATURE_SIZE + AEA_PROFILE0_KEY_SEED_SIZE) || !aea_read_exact(input, preRoot, sizeof(preRoot))) {
+        NEO_AA_LogError("truncated AEA Profile 0 metadata\n");
+        goto cleanup;
+    }
+
+    memcpy(&rootHeader, preRoot + 64, sizeof(rootHeader));
+
+    if (rootHeader.checksumAlgorithm != 2) {
+        NEO_AA_LogError("streaming extraction requires SHA-256 segment headers\n");
+        goto cleanup;
+    }
+    if (!rootHeader.segmentSize || rootHeader.segmentSize > AEA_MAX_SEGMENT_SIZE || !rootHeader.segmentsPerCluster || rootHeader.segmentsPerCluster > AEA_MAX_SEGMENTS_PER_CLUSTER) {
+        NEO_AA_LogError("invalid or unsupported AEA root header sizes\n");
+        goto cleanup;
+    }
+
+    switch (rootHeader.compressionAlgorithm) {
+        case NEO_AEA_COMPRESSION_NONE:
+        case NEO_AEA_COMPRESSION_LZFSE:
+        case NEO_AEA_COMPRESSION_LZBITMAP:
+        case NEO_AEA_COMPRESSION_ZLIB:
+        case NEO_AEA_COMPRESSION_LZRAVEN:
+        case NEO_AEA_COMPRESSION_LZMA:
+            break;
+        default:
+            NEO_AA_LogError("unsupported AEA compression algorithm\n");
+            goto cleanup;
+    }
+
+    clusterHeaders = (uint8_t *)malloc((size_t)rootHeader.segmentsPerCluster * AEA_SHA256_SEGMENT_HEADER_SIZE);
+    clusterHMACs = (uint8_t *)malloc(((size_t)rootHeader.segmentsPerCluster + 1) * AEA_HMAC_SIZE);
+    compressed = (uint8_t *)malloc(rootHeader.segmentSize);
+    if (!clusterHeaders || !clusterHMACs || !compressed) {
+        NEO_AA_ErrorHeapAlloc();
+        goto cleanup;
+    }
+
+    output = fopen(outputPath, "wbx");
+    if (!output) {
+        NEO_AA_LogError("failed to create output file (it may already exist)\n");
+        goto cleanup;
+    }
+
+    while (totalWritten < rootHeader.originalFileSize) {
+        if (!aea_read_exact(input, clusterHeaders, (size_t)rootHeader.segmentsPerCluster * AEA_SHA256_SEGMENT_HEADER_SIZE) || !aea_read_exact(input, clusterHMACs, ((size_t)rootHeader.segmentsPerCluster + 1) * AEA_HMAC_SIZE)) {
+            NEO_AA_LogError("truncated AEA cluster header or HMAC table\n");
+            goto cleanup;
+        }
+
+        for (uint32_t i = 0; i < rootHeader.segmentsPerCluster; i++) {
+            const uint8_t *segmentHeader = clusterHeaders + (size_t)i * AEA_SHA256_SEGMENT_HEADER_SIZE;
+            uint32_t originalSize = aea_read_le32(segmentHeader);
+            uint32_t compressedSize = aea_read_le32(segmentHeader + 4);
+
+            if (compressedSize == 0) {
+                if (originalSize != 0 || totalWritten != rootHeader.originalFileSize) {
+                    NEO_AA_LogError("invalid AEA end-of-data segment\n");
+                    goto cleanup;
+                }
+                break;
+            }
+
+            if (!originalSize || originalSize > rootHeader.segmentSize || compressedSize > rootHeader.segmentSize || (uint64_t)originalSize > rootHeader.originalFileSize - totalWritten) {
+                NEO_AA_LogError("invalid AEA segment size\n");
+                goto cleanup;
+            }
+
+            if (!aea_read_exact(input, compressed, compressedSize)) {
+                NEO_AA_LogError("truncated AEA segment payload\n");
+                goto cleanup;
+            }
+
+            if (!aea_stream_decode_segment(output, compressed, compressedSize, originalSize, rootHeader.compressionAlgorithm)) {
+                NEO_AA_LogError("failed to decompress or write AEA segment\n");
+                goto cleanup;
+            }
+
+            totalWritten += originalSize;
+            if (totalWritten == rootHeader.originalFileSize) {
+                break;
+            }
+        }
+    }
+
+    if (fflush(output) != 0 || ferror(output)) {
+        NEO_AA_LogError("failed to flush extracted output\n");
+        goto cleanup;
+    }
+
+    result = 0;
+
+cleanup:
+    if (output) {
+        if (fclose(output) != 0) {
+            result = -1;
+        }
+        if (result != 0) {
+            remove(outputPath);
+        }
+    }
+    if (input) {
+        fclose(input);
+    }
+    free(clusterHeaders);
+    free(clusterHMACs);
+    free(compressed);
+    return result;
 }
 
 /*

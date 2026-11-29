@@ -19,6 +19,19 @@
 #include <libgen.h>
 #include "compression/lzraven/lzraven.h"
 #include <errno.h>
+#if defined(_WIN32) || defined(WIN32)
+#include <windows.h>
+#include <io.h>
+typedef __int64 neo_off_t;
+#define neo_fseeko _fseeki64
+#define neo_ftello _ftelli64
+#else
+typedef off_t neo_off_t;
+#define neo_fseeko fseeko
+#define neo_ftello ftello
+#endif
+
+#define _FILE_OFFSET_BITS 64
 
 NeoAAArchiveItem neo_aa_archive_item_create_with_header(NeoAAHeader header) {
     if (!header) {
@@ -469,15 +482,15 @@ NeoAAArchivePlain neo_aa_archive_plain_create_with_aar_path(const char *path) {
         NEO_AA_LogError("failed to open filepath\n");
         return NULL;
     }
-    if (fseeko(fp, 0, SEEK_END) != 0) {
+    if (neo_fseeko(fp, 0, SEEK_END) != 0) {
         NEO_AA_LogError("reached SEEK_END\n");
         fclose(fp);
         return NULL;
     }
 
-    off_t fileSize = ftello(fp);
+    neo_off_t fileSize = neo_ftello(fp);
 
-    if (fileSize < 0 || fseeko(fp, 0, SEEK_SET) != 0) {
+    if (fileSize < 0 || neo_fseeko(fp, 0, SEEK_SET) != 0) {
         NEO_AA_LogError("file size is smaller\n");
         fclose(fp);
         return NULL;
@@ -770,13 +783,13 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_path(const char *path) {
         NEO_AA_LogError("failed to open filepath\n");
         return NULL;
     }
-    if (fseeko(fp, 0, SEEK_END) != 0) {
+    if (neo_fseeko(fp, 0, SEEK_END) != 0) {
         NEO_AA_LogError("reached SEEK_END\n");
         fclose(fp);
         return NULL;
     }
-    off_t fileSize = ftello(fp);
-    if (fileSize < 0 || fseeko(fp, 0, SEEK_SET) != 0) {
+    neo_off_t fileSize = neo_ftello(fp);
+    if (fileSize < 0 || neo_fseeko(fp, 0, SEEK_SET) != 0) {
         NEO_AA_LogError("file size is smaller\n");
         fclose(fp);
         return NULL;
@@ -1200,13 +1213,13 @@ static NeoAAArchivePlain internal_do_not_call_wrap_file_in_neo_aa(const char *in
         NEO_AA_LogError("Failed to open input path\n");
         return NULL;
     }
-    if (fseeko(fp, 0, SEEK_END) != 0) {
+    if (neo_fseeko(fp, 0, SEEK_END) != 0) {
         NEO_AA_LogError("reached SEEK_END\n");
         fclose(fp);
         return NULL;
     }
-    off_t fileSize = ftello(fp);
-    if (fileSize < 0 || fseeko(fp, 0, SEEK_SET) != 0) {
+    neo_off_t fileSize = neo_ftello(fp);
+    if (fileSize < 0 || neo_fseeko(fp, 0, SEEK_SET) != 0) {
         NEO_AA_LogError("file size is smaller\n");
         fclose(fp);
         return NULL;
@@ -1295,6 +1308,112 @@ NeoAAArchivePlain neo_aa_archive_plain_from_directory(const char *dirPath) {
     return NULL;
 }
 
+#if defined(_WIN32) || defined(WIN32)
+
+/*
+ * The purpose of these functions is that if the aar we are
+ * extracting has characters that Windows does not support,
+ * we give it a name Windows supports.
+ */
+
+static int neo_aa_windows_reserved_name(const char *name, size_t len) {
+    char base[16];
+    size_t i = 0;
+
+    while (i < len && name[i] != '.' && i < sizeof(base) - 1) {
+        char c = name[i];
+
+        if (c >= 'a' && c <= 'z') {
+            c -= 32;
+        }
+
+        base[i++] = c;
+    }
+
+    base[i] = '\0';
+
+    if (!strcmp(base, "CON") ||
+        !strcmp(base, "PRN") ||
+        !strcmp(base, "AUX") ||
+        !strcmp(base, "NUL")) {
+        return 1;
+    }
+
+    if (strlen(base) == 4 &&
+        (!strncmp(base, "COM", 3) ||
+         !strncmp(base, "LPT", 3)) &&
+        base[3] >= '1' && base[3] <= '9') {
+        return 1;
+    }
+
+    return 0;
+}
+
+static char *neo_aa_windows_sanitize_path(const char *path) {
+    static const char hex[] = "0123456789ABCDEF";
+
+    size_t len = strlen(path);
+
+    if (len > (SIZE_MAX - 1) / 3) {
+        return NULL;
+    }
+
+    char *output = malloc(len * 3 + 1);
+
+    if (!output) {
+        return NULL;
+    }
+
+    size_t j = 0;
+    size_t componentStart = 0;
+
+    for (size_t i = 0; i <= len; i++) {
+        if (path[i] != '/' && path[i] != '\\' && path[i] != '\0') {
+            continue;
+        }
+
+        size_t componentLen = i - componentStart;
+
+        int reserved = neo_aa_windows_reserved_name(path + componentStart, componentLen);
+
+        for (size_t k = componentStart; k < i; k++) {
+            unsigned char c = (unsigned char)path[k];
+
+            int escape =
+                c == '%' ||
+                c == '<' ||
+                c == '>' ||
+                c == ':' ||
+                c == '"' ||
+                c == '|' ||
+                c == '?' ||
+                c == '*' ||
+                (k == i - 1 && (c == '.' || c == ' ')) ||
+                (reserved && k == componentStart);
+
+            if (escape) {
+                output[j++] = '%';
+                output[j++] = hex[c >> 4];
+                output[j++] = hex[c & 0x0F];
+            } else {
+                output[j++] = (char)c;
+            }
+        }
+
+        if (path[i] != '\0') {
+            output[j++] = '/';
+        }
+
+        componentStart = i + 1;
+    }
+
+    output[j] = '\0';
+
+    return output;
+}
+
+#endif
+
 static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const char *outputPath) {
     if (!archivePath || !outputPath || !outputPath[0]) {
         NEO_AA_LogError("invalid path\n");
@@ -1308,16 +1427,22 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
     }
 
     /* get archive size */
-    if (fseeko(archive, 0, SEEK_END) != 0) {
+    if (neo_fseeko(archive, 0, SEEK_END) != 0) {
         fclose(archive);
         return -1;
     }
 
-    off_t archiveSize = ftello(archive);
+    neo_off_t archiveSize = neo_ftello(archive);
 
-    if (archiveSize < 6 || fseeko(archive, 0, SEEK_SET) != 0) {
+    if (archiveSize < 6) {
         fclose(archive);
-        NEO_AA_LogError("invalid archive size\n");
+        NEO_AA_LogError("file too small\n");
+        return -1;
+    }
+
+    if (neo_fseeko(archive, 0, SEEK_SET) != 0) {
+        fclose(archive);
+        NEO_AA_LogErrorF("invalid archive size, errno=%d (%s)\n", errno, strerror(errno));
         return -1;
     }
 
@@ -1338,7 +1463,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
         return -4;
     }
 
-    if (fseeko(archive, 0, SEEK_SET) != 0) {
+    if (neo_fseeko(archive, 0, SEEK_SET) != 0) {
         fclose(archive);
         return -1;
     }
@@ -1366,10 +1491,11 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
     int result = 0;
 
     while (1) {
-        off_t currentPosition = ftello(archive);
+        neo_off_t currentPosition = neo_ftello(archive);
 
         if (currentPosition < 0) {
             result = -1;
+            NEO_AA_LogError("(currentPosition < 0)\n");
             break;
         }
 
@@ -1388,6 +1514,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
 
         if (neo_aa_read_exact(archive, prefix, sizeof(prefix))) {
             result = -1;
+            NEO_AA_LogError("failed to read prefix\n");
             break;
         }
 
@@ -1411,6 +1538,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
 
         if (!headerData) {
             result = -1;
+            NEO_AA_LogError("headerData=malloc(headerSize)\n");
             break;
         }
 
@@ -1419,6 +1547,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
         if (neo_aa_read_exact(archive, headerData + sizeof(prefix), headerSize - sizeof(prefix))) {
             free(headerData);
             result = -1;
+            NEO_AA_LogError("neo_aa_read_exact(archive, headerData + sizeof(prefix), headerSize - sizeof(prefix))\n");
             break;
         }
 
@@ -1464,6 +1593,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
         if (!pathName) {
             neo_aa_header_destroy_nozero(header);
             result = -1;
+            NEO_AA_LogError("field has no file path (huh?)\n");
             break;
         }
 
@@ -1480,6 +1610,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
             if (xatSize) {
                 if (neo_aa_skip_stream(archive, xatSize)) {
                     result = -1;
+                    NEO_AA_LogError("XAT failed to skip stream\n");
                     break;
                 }
             }
@@ -1496,25 +1627,61 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
         }
 
         if (neo_aa_make_parent_directories(outputPath, pathName)) {
+            NEO_AA_LogErrorF("failed to make parent directories (outputPath %s, pathName %s)\n",outputPath,pathName);
             free(pathName);
             neo_aa_header_destroy_nozero(header);
             result = -1;
             break;
         }
+
+        #if defined(_WIN32) || defined(WIN32)
+        char *safePathName = neo_aa_windows_sanitize_path(pathName);
+
+        if (!safePathName) {
+            NEO_AA_LogError("failed to sanitize Windows archive path\n");
+            free(pathName);
+            neo_aa_header_destroy_nozero(header);
+            result = -1;
+            break;
+        }
+
+        free(pathName);
+        pathName = safePathName;
+
+        size_t fullPathSize = strlen(outputPath) + strlen(pathName) + 2;
+
+        char *fullPath = malloc(fullPathSize);
+
+        if (!fullPath) {
+            free(pathName);
+            neo_aa_header_destroy_nozero(header);
+            result = -1;
+            NEO_AA_LogError("failed to allocate filepath\n");
+            break;
+        }
+
+        snprintf(fullPath, fullPathSize, "%s/%s", outputPath, pathName);
+        #else
 
         char fullPath[PATH_MAX];
 
         int pathLength = snprintf(fullPath, sizeof(fullPath), "%s/%s", outputPath, pathName);
 
-        if (pathLength < 0 ||
-            (size_t)pathLength >= sizeof(fullPath)) {
+        if (pathLength < 0 || (size_t)pathLength >= sizeof(fullPath)) {
             free(pathName);
             neo_aa_header_destroy_nozero(header);
             result = -1;
+            NEO_AA_LogError("filepath too long\n");
             break;
         }
+        #endif
 
-        uint64_t xatSize = xatIndex >= 0 ? neo_aa_header_get_field_key_uint(header, xatIndex) : 0;
+        uint64_t xatSize;
+        if (xatIndex >= 0) {
+            xatSize = neo_aa_header_get_field_key_uint(header, xatIndex);
+        } else {
+            xatSize = 0;
+        }
 
         if (entryType == 'D') {
             /* directory */
@@ -1525,9 +1692,11 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
             uint64_t mode = modIndex >= 0 ? neo_aa_header_get_field_key_uint(header, modIndex) : 0755;
             if (mkdir(fullPath, (mode_t)mode) < 0 && errno != EEXIST) {
 #endif
+                NEO_AA_LogError("failed to mkdir directory object\n");
                 result = -1;
             }
 
+#if !defined(_WIN32) && !defined(WIN32)
             int fd = -1;
 
             if (!result) {
@@ -1543,11 +1712,11 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
                 );
 
                 if (fd < 0) {
+		    NEO_AA_LogErrorF("open() failed for directory path: %s\n",fullPath);
                     result = -1;
                 }
             }
 
-#if !defined(_WIN32) && !defined(WIN32)
             if (fd >= 0) {
                 struct stat st;
 
@@ -1573,6 +1742,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
             }
 #else
             if (xatSize && neo_aa_skip_stream(archive, xatSize)) {
+                NEO_AA_LogError("failed to skip xatSize\n");
                 result = -1;
             }
 #endif
@@ -1584,7 +1754,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
             } else {
                 uint64_t dataSize = neo_aa_header_get_field_key_uint(header, datIndex);
 
-                off_t dataPosition = ftello(archive);
+                neo_off_t dataPosition = neo_ftello(archive);
 
                 if (dataPosition < 0 || (uint64_t)dataPosition > (uint64_t)archiveSize || dataSize > (uint64_t)(archiveSize - dataPosition) || xatSize > (uint64_t)(archiveSize - dataPosition) - dataSize) {
                     NEO_AA_LogError("file data exceeds archive bounds\n");
@@ -1597,6 +1767,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
 #endif
 
                     if (fd < 0) {
+                        NEO_AA_LogErrorF("open() failed for file path: %s, error %d (%s)\n",fullPath, errno, strerror(errno));
                         result = -1;
                     } else {
                         FILE *output = fdopen(fd, "wb");
@@ -1611,6 +1782,7 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
                              * of the file's size.
                              */
                             if (neo_aa_copy_stream(archive, output, dataSize)) {
+                                NEO_AA_LogError("copy_stream bad\n");
                                 result = -1;
                             }
 
@@ -1666,13 +1838,10 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
                 } else {
 #if defined(_WIN32) || defined(WIN32)
                     /*
-                     * TODO:
-                     *
-                     * Windows does not support symlink(), so as a workaround we just... don't symlink. This is bad.
-                     * If the archive has items that depend on said symlink, this will make it not work.
-                     * Think of something better later, but I cannot really at this time.
+                     * While Windows does have CreateSymbolicLinkA,
+                     * I don't want people to enable developer mode to use neoaa,
+                     * so instead we're just not going to do symlinks ATM.
                      */
-                    printf("We're on Windows, so symlink() doesn't exist. Not symlinking and praying to god everything still extracts correctly...\n");
 #else
                     if (symlink(target, fullPath) < 0) {
                         result = -1;
@@ -1692,6 +1861,9 @@ static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const cha
             result = -1;
         }
 
+#if defined(_WIN32) || defined(WIN32)
+        free(fullPath);
+#endif
         free(pathName);
         neo_aa_header_destroy_nozero(header);
 
@@ -1738,16 +1910,22 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
         return -1;
     }
 
-    if (fseeko(archive, 0, SEEK_END) != 0) {
+    if (neo_fseeko(archive, 0, SEEK_END) != 0) {
         fclose(archive);
         return -1;
     }
 
-    off_t archiveSize = ftello(archive);
+    neo_off_t archiveSize = neo_ftello(archive);
 
-    if (archiveSize < 6 || fseeko(archive, 0, SEEK_SET) != 0) {
+    if (archiveSize < 6) {
         fclose(archive);
-        NEO_AA_LogError("invalid archive size\n");
+        NEO_AA_LogError("file too small\n");
+        return -1;
+    }
+
+    if (neo_fseeko(archive, 0, SEEK_SET) != 0) {
+        fclose(archive);
+        NEO_AA_LogErrorF("invalid archive size, errno=%d (%s)\n", errno, strerror(errno));
         return -1;
     }
 
@@ -1820,7 +1998,7 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
 
         uint8_t header[0x1C];
 
-        if (fseeko(archive, 0, SEEK_SET) != 0 ||
+        if (neo_fseeko(archive, 0, SEEK_SET) != 0 ||
             neo_aa_read_exact(archive, header, sizeof(header))) {
             NEO_AA_LogError("failed to read PBZZ header\n");
             goto cleanup;
@@ -1835,8 +2013,8 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
-        if (fseeko(archive, 0x1C, SEEK_SET) != 0) {
-            NEO_AA_LogError("(fseeko(archive, 0x1C, SEEK_SET) != 0)\n");
+        if (neo_fseeko(archive, 0x1C, SEEK_SET) != 0) {
+            NEO_AA_LogError("(neo_fseeko(archive, 0x1C, SEEK_SET) != 0)\n");
             goto cleanup;
         }
 
@@ -1868,13 +2046,13 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
-        if (fseeko(tempFile, 0, SEEK_END) != 0) {
+        if (neo_fseeko(tempFile, 0, SEEK_END) != 0) {
             fclose(tempFile);
-            NEO_AA_LogError("(fseeko(tempFile, 0, SEEK_END)\n");
+            NEO_AA_LogError("(neo_fseeko(tempFile, 0, SEEK_END)\n");
             goto cleanup;
         }
 
-        off_t actualSize = ftello(tempFile);
+        neo_off_t actualSize = neo_ftello(tempFile);
 
         if (actualSize < 0 || (uint64_t)actualSize != (uint64_t)uncompressedSize) {
             NEO_AA_LogError("incorrect decompressed size\n");
@@ -1882,9 +2060,9 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
-        if (fseeko(tempFile, 0, SEEK_SET) != 0) {
+        if (neo_fseeko(tempFile, 0, SEEK_SET) != 0) {
             fclose(tempFile);
-            NEO_AA_LogError("(fseeko(tempFile, 0, SEEK_SET) != 0)\n");
+            NEO_AA_LogError("(neo_fseeko(tempFile, 0, SEEK_SET) != 0)\n");
             goto cleanup;
         }
 
@@ -1908,7 +2086,7 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
         fclose(tempFile);
     } else if (compressionType == 'x') {
         /* PBZX / XZ (LZMA2) */
-        if (fseeko(archive, 0, SEEK_SET) != 0) {
+        if (neo_fseeko(archive, 0, SEEK_SET) != 0) {
             goto cleanup;
         }
 
@@ -2021,7 +2199,7 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
-        if (fseeko(archive, 0, SEEK_SET) != 0 || neo_aa_read_exact(archive, encodedData, encodedSize)) {
+        if (neo_fseeko(archive, 0, SEEK_SET) != 0 || neo_aa_read_exact(archive, encodedData, encodedSize)) {
             free(encodedData);
             NEO_AA_LogError("failed to read compressed archive\n");
             goto cleanup;

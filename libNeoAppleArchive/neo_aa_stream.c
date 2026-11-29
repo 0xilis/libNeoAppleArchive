@@ -124,6 +124,169 @@ NEO_INTERNAL_API int neo_aa_validate_archive_path(const char *path) {
     return 0;
 }
 
+#if defined(_WIN32) || defined(WIN32)
+
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+/* Convert a UTF-8 string to a dynamically allocated UTF-16 string. */
+static wchar_t *neo_aa_utf8_to_wide(const char *str) {
+    if (!str) {
+        return NULL;
+    }
+
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, str, -1, NULL, 0);
+    if (n <= 0) {
+        return NULL;
+    }
+
+    wchar_t *result = malloc((size_t)n * sizeof(wchar_t));
+    if (!result) {
+        return NULL;
+    }
+
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, str, -1, result, n)) {
+        free(result);
+        return NULL;
+    }
+
+    return result;
+}
+
+NEO_INTERNAL_API int neo_aa_make_parent_directories(const char *root, const char *relativePath) {
+    wchar_t *wideRoot = neo_aa_utf8_to_wide(root);
+    wchar_t *wideRelative = neo_aa_utf8_to_wide(relativePath);
+
+    if (!wideRoot || !wideRelative) {
+        NEO_AA_LogError("failed to convert path to UTF-16\n");
+        free(wideRoot);
+        free(wideRelative);
+        return -1;
+    }
+
+    /* Use Windows path separators. */
+    for (wchar_t *p = wideRoot; *p; ++p) {
+        if (*p == L'/') *p = L'\\';
+    }
+
+    for (wchar_t *p = wideRelative; *p; ++p) {
+        if (*p == L'/') *p = L'\\';
+    }
+
+    size_t rootLen = wcslen(wideRoot);
+    size_t relativeLen = wcslen(wideRelative);
+
+    /* Remove trailing separators, preserving a drive root. */
+    while (rootLen > 3 && wideRoot[rootLen - 1] == L'\\') {
+        wideRoot[--rootLen] = L'\0';
+    }
+
+    int addSeparator = rootLen > 0 && wideRoot[rootLen - 1] != L'\\';
+
+    if (rootLen > SIZE_MAX - relativeLen - 2) {
+        free(wideRoot);
+        free(wideRelative);
+        return -1;
+    }
+
+    size_t fullLen = rootLen + (size_t)addSeparator + relativeLen;
+
+    wchar_t *fullPath = malloc((fullLen + 1) * sizeof(wchar_t));
+    if (!fullPath) {
+        free(wideRoot);
+        free(wideRelative);
+        return -1;
+    }
+
+    memcpy(fullPath, wideRoot, rootLen * sizeof(wchar_t));
+
+    size_t offset = rootLen;
+
+    if (addSeparator) {
+        fullPath[offset++] = L'\\';
+    }
+
+    memcpy(fullPath + offset, wideRelative, (relativeLen + 1) * sizeof(wchar_t));
+
+    free(wideRoot);
+    free(wideRelative);
+
+    const wchar_t *prefix;
+    size_t prefixLen;
+
+    if (fullPath[0] == L'\\' && fullPath[1] == L'\\') {
+        prefix = L"\\\\?\\UNC\\";
+        prefixLen = 8;
+
+        memmove(fullPath, fullPath + 2, (fullLen - 1) * sizeof(wchar_t));
+        fullLen -= 2;
+    } else {
+        prefix = L"\\\\?\\";
+        prefixLen = 4;
+    }
+
+    if (fullLen > 32760) {
+        NEO_AA_LogError("path exceeds Windows extended path limit\n");
+        free(fullPath);
+        return -1;
+    }
+
+    wchar_t *longPath = malloc((prefixLen + fullLen + 1) * sizeof(wchar_t));
+
+    if (!longPath) {
+        free(fullPath);
+        return -1;
+    }
+
+    memcpy(longPath, prefix, prefixLen * sizeof(wchar_t));
+    memcpy(longPath + prefixLen, fullPath,
+           (fullLen + 1) * sizeof(wchar_t));
+
+    free(fullPath);
+
+    size_t scanOffset = prefixLen + rootLen + (size_t)addSeparator;
+
+    for (wchar_t *p = longPath + scanOffset; *p; ++p) {
+        if (*p != L'\\') {
+            continue;
+        }
+
+        *p = L'\0';
+
+        if (!CreateDirectoryW(longPath, NULL)) {
+            DWORD error = GetLastError();
+
+            if (error != ERROR_ALREADY_EXISTS) {
+                NEO_AA_LogErrorF("CreateDirectoryW failed with %lu\n",(unsigned long)error);
+
+                *p = L'\\';
+                free(longPath);
+                return -1;
+            }
+        }
+
+        DWORD attributes = GetFileAttributesW(longPath);
+
+        if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+
+            NEO_AA_LogError("parent path is not a directory\n");
+
+            *p = L'\\';
+            free(longPath);
+            return -1;
+        }
+
+        *p = L'\\';
+    }
+
+    free(longPath);
+    return 0;
+}
+
+#else
+
 /*
  * Create missing parent directories.
  * This helper expects an already validated relative path.
@@ -155,6 +318,8 @@ NEO_INTERNAL_API int neo_aa_make_parent_directories(const char *root,const char 
 
     return 0;
 }
+
+#endif
 
 /*
  * Read and apply an XAT blob.

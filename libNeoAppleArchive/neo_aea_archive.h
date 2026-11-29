@@ -240,6 +240,24 @@ struct aea_profile0_post_authData {
     struct aea_preroot_header prerootHeader;
 };
 
+/*
+ * neo_aea_extract_to_path
+ *
+ * Extract an AEA archive from path directly to a file
+ *
+ * Unfinished (Currently supports only AEAProfile 0)
+ *
+ * Returns 0 on success and -1 on failure.
+ */
+int neo_aea_extract_to_path(
+    const char *inputPath,
+    const char *outputPath,
+    EVP_PKEY *recPriv,
+    EVP_PKEY *signaturePub,
+    uint8_t *symmKey, size_t symmKeySize,
+    uint8_t *password, size_t passwordSize
+);
+
 NeoAEAArchive neo_aea_with_path(const char *path);
 NeoAEAArchive neo_aea_with_encoded_data(uint8_t *encodedData, size_t encodedDataSize);
 NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t encodedDataSize);
