@@ -59,13 +59,15 @@ void neo_aa_header_destroy(NeoAAHeader header) {
     free(fieldTypes);
     uint32_t fieldCount = header->fieldCount;
     void **fieldValues = header->fieldValues;
-    header->fieldValues = 0;
-    for (uint32_t i = 0; i < fieldCount; i++) {
-        void *fieldValue = fieldValues[i];
-        fieldValues[i] = 0;
-        free(fieldValue);
+    if (fieldValues) {
+        header->fieldValues = 0;
+        for (uint32_t i = 0; i < fieldCount; i++) {
+            void *fieldValue = fieldValues[i];
+            fieldValues[i] = 0;
+            free(fieldValue);
+        }
+        free(fieldValues);
     }
-    free(fieldValues);
     memset(header, 0, sizeof(struct neo_aa_header_impl));
     free(header);
 }
@@ -80,10 +82,12 @@ void neo_aa_header_destroy_nozero(NeoAAHeader header) {
     free(header->fieldTypes);
     uint32_t fieldCount = header->fieldCount;
     void **fieldValues = header->fieldValues;
-    for (uint32_t i = 0; i < fieldCount; i++) {
-        free(fieldValues[i]);
+    if (fieldValues) {
+        for (uint32_t i = 0; i < fieldCount; i++) {
+            free(fieldValues[i]);
+        }
+        free(fieldValues);
     }
-    free(fieldValues);
     free(header);
 }
 
@@ -1003,17 +1007,24 @@ void neo_aa_header_remove_field(NeoAAHeader header, uint32_t key) {
     neo_aa_header_remove_field_at_index(header, keyIndex);
 }
 
-void neo_aa_header_remove_field_at_index(NeoAAHeader header, int keyIndex) {
+int neo_aa_header_remove_field_at_index_err(NeoAAHeader header, int keyIndex) {
+    if (!header || keyIndex < 0 || (uint32_t)keyIndex >= header->fieldCount) {
+        NEO_AA_LogError("keyIndex is out of bounds\n");
+        return -1;
+    }
 
     /* Get the size of the field to remove */
     size_t fieldSize = header->fieldKeySizes[keyIndex];
     size_t encodedFieldSize = fieldSize + 4; /* 4 bytes for the key and subtype */
+    if (header->fieldTypes[keyIndex] == NEO_AA_FIELD_TYPE_STRING) {
+        encodedFieldSize += 2;
+    }
 
     /* Calculate the position of the field in the encoded data */
     uint64_t fieldKeyEncodedDataPos = internal_do_not_call_neo_aa_archive_header_key_pos_in_encoded_data(header, keyIndex);
     if (!fieldKeyEncodedDataPos) {
         NEO_AA_LogError("failed to find position of key in encoded data\n");
-        return;
+        return -1;
     }
 
     /* Remove the field from the encoded data */
@@ -1030,16 +1041,31 @@ void neo_aa_header_remove_field_at_index(NeoAAHeader header, int keyIndex) {
     char *newEncodedData = realloc(encodedData, newSize);
     if (!newEncodedData) {
         NEO_AA_ErrorHeapAlloc();
-        return;
+        return -1;
     }
     header->encodedData = newEncodedData;
     header->headerSize = newSize;
 
     /* Free the field value if it exists */
     free(header->fieldValues[keyIndex]);
+    header->fieldValues[keyIndex] = NULL;
+
+    uint32_t fieldCount = header->fieldCount;
+    if (fieldCount - 1 == 0) {
+        /* if we are freeing the last key, free() fields */
+        free(header->fieldKeySizes);
+        free(header->fieldKeys);
+        free(header->fieldTypes);
+        free(header->fieldValues);
+        header->fieldKeySizes = NULL;
+        header->fieldKeys = NULL;
+        header->fieldTypes = NULL;
+        header->fieldValues = NULL;
+        header->fieldCount = 0;
+        return 0;
+    }
 
     /* Shift the remaining fields in the arrays to fill the gap */
-    uint32_t fieldCount = header->fieldCount;
     for (unsigned int i = keyIndex; i < fieldCount - 1; i++) {
         header->fieldKeys[i] = header->fieldKeys[i + 1];
         header->fieldTypes[i] = header->fieldTypes[i + 1];
@@ -1056,7 +1082,7 @@ void neo_aa_header_remove_field_at_index(NeoAAHeader header, int keyIndex) {
 
     if (!newFieldKeys || !newFieldTypes || !newFieldValues || !newFieldKeySizes) {
         NEO_AA_ErrorHeapAlloc();
-        return;
+        return -1;
     }
 
     /* Update the header fields */
@@ -1065,6 +1091,12 @@ void neo_aa_header_remove_field_at_index(NeoAAHeader header, int keyIndex) {
     header->fieldValues = newFieldValues;
     header->fieldKeySizes = newFieldKeySizes;
     header->fieldCount = fieldCount - 1;
+
+    return 0;
+}
+
+void neo_aa_header_remove_field_at_index(NeoAAHeader header, int keyIndex) {
+    neo_aa_header_remove_field_at_index_err(header, keyIndex);
 }
 
 NeoAAHeader neo_aa_header_clone_header(NeoAAHeader header) {
