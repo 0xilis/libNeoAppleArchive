@@ -31,6 +31,7 @@ If you are currently unsure of what to contribute, here are some easy targets:
 - The current Makefile isn't so great and only outputs builds for the current platform the user is running on. Rah! Bad! This should be changed.
 - Another change to the Makefile being it should output dynamic libraries for OS X and Linux. Preferrably BSD and Windows too, but these aren't necessities. I can just add BSD support myself after your PR.
 - Make build system output headers to /build/usr/include
+- Known issue: The LZRAVEN compressed aar in `tests/lzraven.aar` seems to currently not decompress properly specifically on Windows (Linux/OSX is fine!). Look into this.
 
 Check out the [contributing page](https://github.com/0xilis/libNeoAppleArchive/blob/main/CONTRIBUTING.md) learning how to style your code in a similar way to what is expected for libNeoAppleArchive.
 
