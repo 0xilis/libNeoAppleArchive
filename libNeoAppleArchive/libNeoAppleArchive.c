@@ -73,8 +73,8 @@ void neo_aa_archive_item_add_blob_data(NeoAAArchiveItem item, char *data, size_t
     NEO_AA_NullParamAssert(dataSize);
     char *encodedBlobData = item->encodedBlobData;
     if (encodedBlobData) {
-        /* Zero out item->encodedBlobData BEFORE we free it to prevent weird UaF race threading issues */
         item->encodedBlobData = NULL;
+        item->encodedBlobDataSize = 0;
         free(encodedBlobData);
     }
     encodedBlobData = malloc(dataSize);
@@ -223,7 +223,28 @@ size_t neo_aa_archive_plain_outfile_size(NeoAAArchivePlain plainArchive) {
             NEO_AA_LogError("item does not have header\n");
             return 0;
         }
-        outfileSize += (header->headerSize + item->encodedBlobDataSize);
+        /*
+         * On paper, just doing outfileSize += (headerSize + encBlobSize)
+         * would not be a problem in terms of an overflow, since we are
+         * assuming that we are running with header->headerSize and
+         * item->encodedBlobDataSize.
+         *
+         * This is not triggerable or a problem for 99% of users,
+         * and even if the program has been compiled for 32bit we would
+         * most likely error with a memory error before this is triggered.
+         *
+         * But, to get ready in the future event of this changing (ex
+         * having an option to just have a NeoAAArchiveItem represent
+         * a stream to prevent the need to have the entire Apple Archive
+         * in the main memory of the system), we check this anyway.
+         */
+        size_t outfileSizeTemp = outfileSize;
+        outfileSizeTemp += (header->headerSize + item->encodedBlobDataSize);
+        if (outfileSize > outfileSizeTemp) {
+            NEO_AA_LogError("outfileSize wrapped around\n");
+            return 0;
+        }
+        outfileSize = outfileSizeTemp;
     }
     return outfileSize;
 }
@@ -246,7 +267,54 @@ uint64_t neo_aa_archive_plain_outfile_size64(NeoAAArchivePlain plainArchive) {
 }
 #endif
 
+int neo_aa_archive_item_write_to_buffer_err(NeoAAArchiveItem item, uint8_t *buffer, size_t bufferSize) {
+    if (!item) {
+        NEO_AA_LogError("item is NULL\n");
+        return -1;
+    }
+
+    NeoAAHeader header = item->header;
+    if (!header) {
+        NEO_AA_LogError("item does not hold a header\n");
+        return -1;
+    }
+
+    size_t headerSize = header->headerSize;
+    size_t blobSize = item->encodedBlobDataSize;
+
+    if (headerSize > bufferSize || blobSize > bufferSize - headerSize) {
+        NEO_AA_LogError("buffer is too small\n");
+        return -1;
+    }
+
+    if (headerSize && (!buffer || !header->encodedData)) {
+        NEO_AA_LogError("header data or buffer is NULL\n");
+        return -1;
+    }
+
+    if (blobSize && (!buffer || !item->encodedBlobData)) {
+        NEO_AA_LogError("blob data or buffer is NULL\n");
+        return -1;
+    }
+
+    memcpy(buffer, header->encodedData, headerSize);
+    memcpy(buffer + headerSize, item->encodedBlobData, blobSize);
+    return 0;
+}
+
+/*
+ * Notice:
+ *
+ * neo_aa_archive_item_write_to_buffer is unsafe and only kept for
+ * backward compatibility reasons. It is a terrible idea to have a
+ * function that accepts a buffer with no capacity argument
+ * to be able to check overflows. It's also not great to not
+ * have callers check if the function was actually successful.
+ *
+ * Please use neo_aa_archive_item_write_to_buffer_err instead.
+ */
 void neo_aa_archive_item_write_to_buffer(NeoAAArchiveItem item, char *buffer) {
+    /* printf("called neo_aa_archive_item_write_to_buffer; BAD! this function is unsafe. use neo_aa_archive_plain_write_buffer_err instead.\n"); */
     NeoAAHeader header = item->header;
     if (!header) {
         NEO_AA_LogError("item does not hold a header\n");
@@ -266,6 +334,44 @@ void neo_aa_archive_item_write_to_buffer(NeoAAArchiveItem item, char *buffer) {
     }
 }
 
+/*
+ * TODO:
+ *
+ * Implement in public API as a replacement for the old
+ * neo_aa_archive_plain_write_buffer function.
+ */
+static int neo_aa_archive_plain_write_buffer_safe(NeoAAArchivePlain plainArchive, uint8_t *buffer, size_t bufferSize) {
+    size_t offset = 0;
+    int itemCount = plainArchive->itemCount;
+    NeoAAArchiveItem *items = plainArchive->items;
+    for (int i = 0; i < itemCount; i++) {
+        NeoAAArchiveItem item = items[i];
+        NeoAAHeader header = item->header;
+        if (!header) {
+            NEO_AA_LogError("item does not hold a header\n");
+            return -1;
+        }
+        size_t sizeLeft = bufferSize - offset;
+        if (neo_aa_archive_item_write_to_buffer_err(item, buffer + offset, sizeLeft)) {
+            NEO_AA_LogError("failed to write item to buffer\n");
+            return -1;
+        }
+        offset += (header->headerSize + item->encodedBlobDataSize);
+    }
+    return 0;
+}
+
+/*
+ * TODO:
+ *
+ * VERY bad idea to have a function that doesn't accept bufferSize
+ * as an argument; we can't ever check that we do not overflow the buffer!
+ *
+ * Thankfully in all cases where we, ourselves, use this function, this
+ * should *not* be triggerable, but in the case of someone else using the
+ * function this could potentially be bad. Perhaps make a
+ * new neo_aa_archive_plain_write_buffer2 in the future...
+ */
 int neo_aa_archive_plain_write_buffer(NeoAAArchivePlain plainArchive, uint8_t *buffer) {
     size_t offset = 0;
     int itemCount = plainArchive->itemCount;
@@ -297,7 +403,11 @@ NEO_INTERNAL_API int neo_aa_archive_plain_writefd_err(NeoAAArchivePlain plainArc
     }
     /* Now we know what the archive size will be, create it. */
     uint8_t *buffer = malloc(archiveSize); /* buffer to write to fd */
-    if (neo_aa_archive_plain_write_buffer(plainArchive, buffer)) {
+    if (!buffer) {
+        NEO_AA_ErrorHeapAlloc();
+        return -1;
+    }
+    if (neo_aa_archive_plain_write_buffer_safe(plainArchive, buffer, archiveSize)) {
         NEO_AA_LogError("neo_aa_archive_plain_write_buffer failed\n");
         free(buffer);
         return -1;
@@ -822,6 +932,16 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_path(const char *path) {
     return genericArchive;
 }
 
+/*
+ * neo_aa_archive_plain_compress_writefd
+ *
+ * Returns 1 on success, 0 on failure.
+ * This is not great since we already establish in most functions
+ * that our library mostly returns 0 on success, and having this
+ * inconsistency can make our callers confused, but it is already
+ * public API and has been for years... to late to change at this
+ * point :(
+ */
 int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm, int fd) {
     if (NEO_AA_COMPRESSION_NONE == algorithm) {
         neo_aa_archive_plain_writefd(plain, fd);
@@ -834,7 +954,7 @@ int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm
         return 0;
     }
     /* Now we know what the archive size will be, create it. */
-    char *buffer = malloc(archiveSize); /* buffer to write to fd */
+    uint8_t *buffer = malloc(archiveSize); /* buffer to write to fd */
     if (!buffer) {
         NEO_AA_LogError("not enough memory to parse buffer\n");
         return 0;
@@ -850,7 +970,11 @@ int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm
             free(buffer);
             return 0;
         }
-        neo_aa_archive_item_write_to_buffer(item, buffer + offset);
+        size_t sizeLeft = archiveSize - offset;
+        if (neo_aa_archive_item_write_to_buffer_err(item, buffer + offset, sizeLeft)) {
+            NEO_AA_LogError("not enough memory to parse buffer\n");
+            return 0;
+        }
         offset += (header->headerSize + item->encodedBlobDataSize);
     }
     if (NEO_AA_COMPRESSION_LZFSE == algorithm) {
