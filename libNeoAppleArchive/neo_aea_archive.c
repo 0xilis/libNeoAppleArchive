@@ -27,6 +27,12 @@
 #include <openssl/core_names.h>
 #include "asn1parse.h"
 
+const int checksumSizes[3] = {
+    0, /* None */
+    8, /* Murmur64 */
+    0x20 /* SHA-256 */
+};
+
 #define strnlen2 internal_do_not_call_strnlen
 
 #define HMacSHA256Size 32

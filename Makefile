@@ -1,7 +1,11 @@
 buildDir = build
-CC = clang
 OS := $(shell if [ -n "$$OS" ]; then echo "$$OS"; else uname; fi)
 CFLAGS += -fPIC -Wall -pedantic -Wextra -Ibuild/lzfse/include -Ibuild/libzbitmap/include -I/opt/homebrew/opt/openssl@3/include
+ifeq ($(OS),Darwin) 
+  CC ?= clang
+else
+  CC ?= gcc
+endif
 
 # Paths for LZMA
 LZMA_CFLAGS ?= $(shell pkg-config --cflags liblzma 2>/dev/null)
@@ -35,6 +39,23 @@ ifeq ($(EXCLUDE_AEA_SUPPORT), 1)
 endif
 
 output: $(buildDir) $(libzbitmapBuildDir)
+	@# Ensure we have dependencies installed...
+	@set -e; \
+	for dep in openssl zlib liblzma; do \
+		if ! pkg-config --exists "$$dep"; then \
+			echo "Missing dependency: $$dep (pkg-config could not find it)."; \
+			echo "Install the development package for $$dep, then try again."; \
+			exit 1; \
+		fi; \
+	done
+	@# Ensure we have our submodules...
+	@set -e; \
+	for dir in libNeoAppleArchive/compression/lzfse libNeoAppleArchive/compression/libzbitmap; do \
+		if [ ! -f "$$dir/Makefile" ]; then \
+			echo "lzfse/libzbitmap is missing! (did you fetch the git submodule?)"; \
+			exit 1; \
+		fi; \
+	done
 	@ # Build liblzfse submodule
 	@echo "building liblzfse..."
 	$(MAKE) -C $(LZFSE_DIR) install INSTALL_PREFIX=$(BUILD_DIR)

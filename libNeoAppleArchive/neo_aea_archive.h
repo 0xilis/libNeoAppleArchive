@@ -70,11 +70,7 @@ typedef enum {
 #define SIGNATURE_ENCRYPTION_KEY_INFO            "AEA_SEK2"
 #define PADDING_KEY_INFO                         "AEA_PAK"
 
-static int checksumSizes[3] = {
-    0, /* None */
-    8, /* Murmur64 */
-    0x20 /* SHA-256 */
-};
+extern const int checksumSizes[3];
 
 #define IS_ENCRYPTED(x) (x != NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256)
 #define IS_SIGNED(x) ((x == NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256) \
