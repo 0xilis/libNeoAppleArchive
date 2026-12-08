@@ -10,11 +10,16 @@
 #include "libNeoAppleArchive.h"
 #include "libNeoAppleArchive_internal.h"
 #include "neo_aea_archive.h"
+
 // can't do anything about imported submodules
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wstrict-prototypes"
+#endif
 #include <lzfse.h>
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
 #include <libzbitmap.h>
 #include <zlib.h>
 #include <lzma.h>

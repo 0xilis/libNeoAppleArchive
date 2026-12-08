@@ -1,6 +1,11 @@
 buildDir = build
-CC = clang
+OS := $(shell if [ -n "$$OS" ]; then echo "$$OS"; else uname; fi)
 CFLAGS += -fPIC -Wall -pedantic -Wextra -I../libNeoAppleArchive -g -fsanitize=address -I/opt/homebrew/opt/openssl@3/include
+ifeq ($(OS),Darwin) 
+  CC ?= clang
+else
+  CC ?= gcc
+endif
 
 NEOAPPLEARCHIVE_DIR = ../
 

@@ -8,10 +8,14 @@
 #include "libNeoAppleArchive.h"
 #include "libNeoAppleArchive_internal.h"
 #include "neo_aa_stream.h"
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wstrict-prototypes"
+#endif
 #include <lzfse.h>
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
 #include <libzbitmap.h>
 #include <zlib.h>
 #include <fcntl.h>
