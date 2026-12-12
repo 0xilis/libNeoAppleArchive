@@ -253,23 +253,7 @@ size_t neo_aa_archive_plain_outfile_size(NeoAAArchivePlain plainArchive) {
     return outfileSize;
 }
 
-#if 0 /* TODO: Not yet complete */
-uint64_t neo_aa_archive_plain_outfile_size64(NeoAAArchivePlain plainArchive) {
-    uint64_t outfileSize = 0;
-    int itemCount = plainArchive->itemCount;
-    NeoAAArchiveItem *items = plainArchive->items;
-    for (int i = 0; i < itemCount; i++) {
-        NeoAAArchiveItem item = items[i];
-        NeoAAHeader header = item->header;
-        if (!header) {
-            NEO_AA_LogError("item does not have header\n");
-            return 0;
-        }
-        outfileSize += (header->headerSize + item->encodedBlobDataSize);
-    }
-    return outfileSize;
-}
-#endif
+/* TODO: Not yet complete, implement neo_aa_archive_plain_outfile_size64 */
 
 int neo_aa_archive_item_write_to_buffer_err(NeoAAArchiveItem item, uint8_t *buffer, size_t bufferSize) {
     if (!item) {
@@ -355,12 +339,32 @@ static int neo_aa_archive_plain_write_buffer_safe(NeoAAArchivePlain plainArchive
             NEO_AA_LogError("item does not hold a header\n");
             return -1;
         }
+        if (offset > bufferSize) {
+            NEO_AA_LogError("offset>bufferSize\n");
+            return -1;
+        }
         size_t sizeLeft = bufferSize - offset;
         if (neo_aa_archive_item_write_to_buffer_err(item, buffer + offset, sizeLeft)) {
             NEO_AA_LogError("failed to write item to buffer\n");
             return -1;
         }
-        offset += (header->headerSize + item->encodedBlobDataSize);
+        size_t headerSize = header->headerSize;
+        size_t encodedBlobDataSize = item->encodedBlobDataSize;
+        /*
+         * We want to check for encodedBlobDataSize+headerSize overflow,
+         * as well as if offset overflows
+         */
+        if (encodedBlobDataSize > bufferSize - headerSize || headerSize > bufferSize) {
+            NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
+            free(buffer);
+            return 0;
+        }
+        if (encodedBlobDataSize + headerSize > bufferSize - offset) {
+            NEO_AA_LogError("offset overflows\n");
+            free(buffer);
+            return 0;
+        }
+        offset += headerSize + encodedBlobDataSize;
     }
     return 0;
 }
@@ -389,7 +393,28 @@ int neo_aa_archive_plain_write_buffer(NeoAAArchivePlain plainArchive, uint8_t *b
         }
         char *_buffer = (char *)buffer;
         neo_aa_archive_item_write_to_buffer(item, _buffer + offset);
-        offset += (header->headerSize + item->encodedBlobDataSize);
+        size_t headerSize = header->headerSize;
+        size_t encodedBlobDataSize = item->encodedBlobDataSize;
+        /*
+         * We want to check for encodedBlobDataSize+headerSize overflow,
+         * as well as if offset overflows
+         *
+         * Since we do not have the buffer size, best we can do is
+         * just check for integer overflow, sadly we cannot check for
+         * heap overflow because for whatever reason I did not
+         * think of a bufferSize arg.
+         */
+        if (encodedBlobDataSize > SIZE_MAX - headerSize) {
+            NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
+            free(buffer);
+            return 0;
+        }
+        if (encodedBlobDataSize + headerSize > SIZE_MAX - offset) {
+            NEO_AA_LogError("offset overflows\n");
+            free(buffer);
+            return 0;
+        }
+        offset += headerSize + encodedBlobDataSize;
     }
     return 0;
 }
@@ -455,7 +480,24 @@ uint8_t *neo_aa_archive_plain_get_encoded_data(NeoAAArchivePlain archive, size_t
             return 0;
         }
         neo_aa_archive_item_write_to_buffer(item, buffer + offset);
-        offset += (header->headerSize + item->encodedBlobDataSize);
+
+        size_t headerSize = header->headerSize;
+        size_t encodedBlobDataSize = item->encodedBlobDataSize;
+        /*
+         * We want to check for encodedBlobDataSize+headerSize overflow,
+         * as well as if offset overflows
+         */
+        if (encodedBlobDataSize > archiveSize - headerSize || headerSize > archiveSize) {
+            NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
+            free(buffer);
+            return 0;
+        }
+        if (encodedBlobDataSize + headerSize > archiveSize - offset) {
+            NEO_AA_LogError("offset overflows\n");
+            free(buffer);
+            return 0;
+        }
+        offset += headerSize + encodedBlobDataSize;
     }
 
     if (encodedDataSize) {
@@ -578,6 +620,11 @@ NeoAAArchivePlain neo_aa_archive_plain_create_with_encoded_data(size_t encodedSi
             return NULL;
         }
         NeoAAArchiveItem item = neo_aa_archive_item_create_with_encoded_data(currentHeaderSize, data + position);
+        if (!item) {
+            neo_aa_archive_item_list_destroy_nozero(itemList, itemCount - 1);
+            NEO_AA_LogError("failed to create item\n");
+            return NULL;
+        }
         itemList[itemCount - 1] = item;
         position += currentHeaderSize;
         maxSize = encodedSize - position;
@@ -977,9 +1024,26 @@ int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm
         size_t sizeLeft = archiveSize - offset;
         if (neo_aa_archive_item_write_to_buffer_err(item, buffer + offset, sizeLeft)) {
             NEO_AA_LogError("not enough memory to parse buffer\n");
+            free(buffer);
             return 0;
         }
-        offset += (header->headerSize + item->encodedBlobDataSize);
+        size_t headerSize = header->headerSize;
+        size_t encodedBlobDataSize = item->encodedBlobDataSize;
+        /*
+         * We want to check for encodedBlobDataSize+headerSize overflow,
+         * as well as if offset overflows
+         */
+        if (encodedBlobDataSize > archiveSize - headerSize || headerSize > archiveSize) {
+            NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
+            free(buffer);
+            return 0;
+        }
+        if (encodedBlobDataSize + headerSize > archiveSize - offset) {
+            NEO_AA_LogError("offset overflows\n");
+            free(buffer);
+            return 0;
+        }
+        offset += headerSize + encodedBlobDataSize;
     }
     if (NEO_AA_COMPRESSION_LZFSE == algorithm) {
         /* TODO: This code sucks. */

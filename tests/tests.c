@@ -367,6 +367,27 @@ int main(int argc, const char * argv[]) {
         return -1;
     }
     neo_aa_header_destroy(header);
-    printf("end tests\n");
+
+    /*
+     * GHSA-2743-p9gf-pcww
+     * Test for regression
+     *
+     * This test ensures that an Apple Archive with a DAT blob too big fails.
+     */
+    uint8_t overreadAar[12] = {0x41, 0x41, 0x30, 0x31, 0x0c, 0x00, 0x44, 0x41, 0x54, 0x41, 0x00, 0x40};
+    NeoAAArchivePlain plain = neo_aa_archive_plain_create_with_encoded_data(sizeof(overreadAar), overreadAar);
+    if (plain) {
+        fprintf(stderr,"neo_aa_archive_plain_create_with_encoded_data() allowed too big blob, this is BAD! visit GHSA-2743-p9gf-pcww on security page for reference\n");
+        neo_aa_archive_plain_destroy(plain);
+        return -1;
+    }
+    uint8_t wrapAar[38] = {0x41, 0x41, 0x30, 0x31, 0x1e, 0x00, 0x44, 0x41, 0x54, 0x43, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x58, 0x41, 0x54, 0x43, 0xe7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    plain = neo_aa_archive_plain_create_with_encoded_data(sizeof(wrapAar), wrapAar);
+    if (plain) {
+        fprintf(stderr,"neo_aa_archive_plain_create_with_encoded_data() allowed wrap around, this is BAD! visit GHSA-2743-p9gf-pcww on security page for reference\n");
+        neo_aa_archive_plain_destroy(plain);
+        return -1;
+    }
+    printf("\n\n\nend tests (tests were successful! ignore STDERR as those tests are intended to fail)\n");
     return 0;
 }

@@ -337,6 +337,15 @@ free_all:
         memcpy(fieldKeyValue, headerData + currentPos, fieldKeySize);
         fieldKeyValues[fieldCount - 1] = fieldKeyValue;
         
+        /*
+         * Note: If currentPos overflows, there *should* be no security issue,
+         * but the AAR is guaranteed to be malformed so might as well check
+         * for it anyway.
+         */
+        if (fieldKeySize > SIZE_MAX - currentPos) {
+            NEO_AA_LogError("fieldKeySize is too large and would wrap-around currentPos.\n");
+            goto free_all;
+        }
         currentPos += fieldKeySize;
     }
     header->fieldCount = fieldCount;

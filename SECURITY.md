@@ -10,5 +10,6 @@ While it is not a requirement, it would be greatly beneficial to supply a Proof 
 
 ### Previous Reports
 
+- Thanks to [@kukhoyeon](https://github.com/kukhoyeon) for reporting OOB reads / Denial-of-Service as a result of a possible NULL dereference and a integer overflow. Advisory here: [https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-2743-p9gf-pcww](https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-2743-p9gf-pcww). (CVE/CVEs pending)
 - Thanks to [@octane0x](https://github.com/octane0x) for reporting OOB reads / Denial-of-Service due to missing bounds checks in AEA parsing. Advisory here: [https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-2h29-26hf-rhgw](https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-2h29-26hf-rhgw). (CVE/CVEs pending)
 - Thanks to [@DB85656](https://github.com/DB85656) for reporting various memory issues found via fuzzing. Advisory here: [https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-chpv-g239-pp39](https://github.com/0xilis/libNeoAppleArchive/security/advisories/GHSA-chpv-g239-pp39). (CVE/CVEs pending)

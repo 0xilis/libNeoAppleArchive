@@ -201,6 +201,10 @@ NEO_INTERNAL_API uint64_t internal_do_not_call_neo_aa_archive_header_key_pos_in_
             currentPos += 2;
         }
         /* Go past field value */
+        if (fieldSize > headerSize - currentPos) {
+          NEO_AA_LogError("field size exceeds remaining header size\n");
+          return 0;
+        }
         currentPos += fieldSize;
         if (currentPos > headerSize) {
             NEO_AA_LogError("reached past encodedData\n");
@@ -238,7 +242,13 @@ NEO_INTERNAL_API size_t internal_do_not_call_neo_aa_archive_item_encoded_data_si
     int fieldCount = header->fieldCount;
     for (int i = 0; i < fieldCount; i++) {
         if (neo_aa_header_get_field_type(header, i) == NEO_AA_FIELD_TYPE_BLOB) {
-            archiveItemSize += neo_aa_header_get_field_key_uint(header, i);
+            size_t blobSize = neo_aa_header_get_field_key_uint(header, i);
+            if (blobSize > maxSize - archiveItemSize) {
+                NEO_AA_LogError("blob size is larger than the remaining data\n");
+                neo_aa_header_destroy_nozero(header);
+                return 0;
+            }
+            archiveItemSize += blobSize;
         }
     }
     neo_aa_header_destroy_nozero(header);
