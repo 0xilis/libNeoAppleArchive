@@ -1697,7 +1697,10 @@ NeoAAArchivePlain neo_aa_archive_plain_with_neo_aea_archive(NeoAEAArchive aea) {
 }
 
 uint32_t neo_aea_profile(NeoAEAArchive aea) {
-    NEO_AA_NullParamAssert(aea);
+    if (!aea) {
+        NEO_AA_LogError("aea is NULL\n");
+        return NULL;
+    }
     return aea->profileID;
 }
 
@@ -1706,7 +1709,13 @@ uint32_t neo_aea_archive_profile(NeoAEAArchive aea) {
 }
 
 uint8_t *neo_aea_auth_data(NeoAEAArchive aea, uint32_t *authDataSize) {
-    NEO_AA_NullParamAssert(aea);
+    if (!aea) {
+        if (authDataSize) {
+            *authDataSize = 0;
+        }
+        NEO_AA_LogError("aea is NULL\n");
+        return NULL;
+    }
     if (authDataSize) {
         *authDataSize = aea->authDataSize;
     }
@@ -1718,7 +1727,10 @@ uint8_t *neo_aea_archive_auth_data(NeoAEAArchive aea, uint32_t *authDataSize) {
 }
 
 void neo_aea_destroy(NeoAEAArchive aea) {
-    NEO_AA_NullParamAssert(aea);
+    if (!aea) {
+        NEO_AA_LogError("aea is NULL\n");
+        return;
+    }
     if (aea->authData) {
         free(aea->authData);
     }
@@ -1768,7 +1780,10 @@ void neo_aea_archive_destroy(NeoAEAArchive aea) {
  * TODO: Only supports profile 0.
  */
 int neo_aea_verify(NeoAEAArchive aea, uint8_t *publicKey) {
-    NEO_AA_NullParamAssert(aea);
+    if (!aea) {
+        NEO_AA_LogError("aea is NULL\n");
+        return -1;
+    }
 
     if (aea->profileID != NEO_AEA_PROFILE_HKDF_SHA256_HMAC_NONE_ECDSA_P256) {
         NEO_AA_LogError("Verification only supported for profile 0 (ECDSA-P256)\n");

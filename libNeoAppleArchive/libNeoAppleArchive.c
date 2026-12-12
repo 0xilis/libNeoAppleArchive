@@ -450,19 +450,19 @@ void neo_aa_archive_plain_writefd(NeoAAArchivePlain plainArchive, int fd) {
 uint8_t *neo_aa_archive_plain_get_encoded_data(NeoAAArchivePlain archive, size_t *encodedDataSize) {
     if (!archive) {
         NEO_AA_LogError("archive is NULL\n");
-        return 0;
+        return NULL;
     }
     /* Ugly slow */
     size_t archiveSize = neo_aa_archive_plain_outfile_size(archive);
     if (!archiveSize) {
         NEO_AA_LogError("failed to get outfile size\n");
-        return 0;
+        return NULL;
     }
     /* Now we know what the archive size will be, create it. */
     char *buffer = malloc(archiveSize); /* buffer to return */
     if (!buffer) {
         NEO_AA_LogError("out of memory!\n");
-        return 0;
+        return NULL;
     }
     size_t offset = 0;
     int itemCount = archive->itemCount;
@@ -473,7 +473,7 @@ uint8_t *neo_aa_archive_plain_get_encoded_data(NeoAAArchivePlain archive, size_t
         if (!header) {
             NEO_AA_LogError("item does not hold a header\n");
             free(buffer);
-            return 0;
+            return NULL;
         }
         neo_aa_archive_item_write_to_buffer(item, buffer + offset);
 
@@ -486,12 +486,12 @@ uint8_t *neo_aa_archive_plain_get_encoded_data(NeoAAArchivePlain archive, size_t
         if (encodedBlobDataSize > archiveSize - headerSize || headerSize > archiveSize) {
             NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
             free(buffer);
-            return 0;
+            return NULL;
         }
         if (encodedBlobDataSize + headerSize > archiveSize - offset) {
             NEO_AA_LogError("offset overflows\n");
             free(buffer);
-            return 0;
+            return NULL;
         }
         offset += headerSize + encodedBlobDataSize;
     }
