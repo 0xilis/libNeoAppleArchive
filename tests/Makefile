@@ -16,7 +16,7 @@ output: $(buildDir)
 
 	@ # Build tests
 	@echo "building tests..."
-	@$(CC) *.c -L../build/usr/lib -L../build/lzfse/lib -L../build/libzbitmap/lib -o build/tests -llzfse -lzbitmap -lNeoAppleArchive -lz -llzma $(CFLAGS)
+	@$(CC) *.c -L../build/usr/lib -L../build/lzfse/lib -L../build/libzbitmap/lib -L/opt/homebrew/opt/openssl@3/lib -o build/tests -llzfse -lzbitmap -lNeoAppleArchive -lz -llzma -lssl -lcrypto $(CFLAGS)
 
 $(buildDir):
 	@echo "Creating Build Directory"

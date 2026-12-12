@@ -728,6 +728,20 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
         // no known number of clusters, so iterate until we reach the end
         while (off < aea->clusterDataLen) {
             // make new cluster struct (data field in segments not filled in)
+            /* GHSA-2743-p9gf-pcww: check size */
+            /* segment headers + (1 + segmentsPerCluster) HMACs must fit in what is left */
+
+            size_t segs = rootHeader->segmentsPerCluster;
+            size_t left = aea->clusterDataLen - off;
+            if (segs == 0 || segs > (left / (segmentHeaderSize + 0x20)) || (segs * (segmentHeaderSize + 0x20)) + 0x20 > left) {
+                NEO_AA_LogError("cluster header exceeds remaining data\n");
+                free(aea->clusters);
+                free(aea->profileDependent);
+                free(aea->signature);
+                free(aea->authData);
+                free(aea);
+                return NULL;
+            }
             struct aea_cluster_header cluster = new_partial_cluster(
                 &buf[off], 
                 &buf[off + (segmentHeaderSize * rootHeader->segmentsPerCluster)], 
@@ -1194,7 +1208,7 @@ uint8_t *neo_aea_extract_data(
             free(mainKey);
             return NULL;
         }
-        if (!decrypt_clusters(aea, mainKey, rootHeader, 8 + checksumSizes[rootHeader->checksumAlgorithm])) {
+        if (!decrypt_clusters(aea, mainKey, rootHeader, 8 + checksumSizes[checksumAlgorithm])) {
             NEO_AA_LogError("Failed to decrypt clusters\n");
             if (HAS_ASYMMETRIC_ENCRYPTION(aea->profileID)) {
                 free(symmKey);
