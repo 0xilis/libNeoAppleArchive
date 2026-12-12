@@ -829,16 +829,16 @@ NeoAEAArchive neo_aea_archive_with_encoded_data(uint8_t *encodedData, size_t enc
 NeoAEAArchive neo_aea_with_path(const char *path) {
     if (!path) {
         NEO_AA_LogError("neo_aea_with_path was fed NULL path\n");
-        return 0;
+        return NULL;
     }
     if (strnlen2(path, 1025) > 1024) {
         NEO_AA_LogError("path should not exceed 1024 characters\n");
-        return 0;
+        return NULL;
     }
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         NEO_AA_LogError("failed to open path\n");
-        return 0;
+        return NULL;
     }
     if (fseeko(fp, 0, SEEK_END) != 0) {
         NEO_AA_LogError("reached SEEK_END\n");
@@ -861,7 +861,7 @@ NeoAEAArchive neo_aea_with_path(const char *path) {
         fclose(fp);
         free(encodedData);
         NEO_AA_LogError("failed to read the file\n");
-        return 0;
+        return NULL;
     }
     fclose(fp);
     NeoAEAArchive aea = neo_aea_with_encoded_data_nocopy(encodedData, encodedDataSize);
@@ -1258,6 +1258,17 @@ uint8_t *neo_aea_extract_data(
              * larger size when compressed are stored uncompressed.
              */
             if ((compressionAlgo == NEO_AEA_COMPRESSION_NONE) || curSegmentHeader->compressedSize == curSegmentHeader->originalSize) {
+                /*
+                 * GHSA-2743-p9gf-pcww:
+                 *
+                 * stored segments must not be larger than the space reserved 
+                 * for them (same check as aea_stream_decode_segment)
+                 */
+                if (curSegmentHeader->compressedSize != curSegmentHeader->originalSize) {
+                    NEO_AA_LogError("stored segment size does not match original size\n");
+                    free(aeaData);
+                    return NULL;
+                }
                 /* No compression */
                 decompressedBytes = curSegmentHeader->compressedSize;
                 /* copy entire segment data buffer to aeaData */

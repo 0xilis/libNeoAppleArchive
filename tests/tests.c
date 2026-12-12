@@ -407,6 +407,28 @@ int main(int argc, const char * argv[]) {
         neo_aea_destroy(aea);
         return -1;
     }
+    /*
+     * GHSA-2743-p9gf-pcww
+     * Test for regression
+     */
+    NeoAAArchiveGeneric generic = neo_aa_archive_generic_from_path("pbzz_over.bin");
+    if (generic) {
+        fprintf(stderr,"neo_aa_archive_generic_from_encoded_data() was supposed to fail with pbzzOver.aar\n");
+        neo_aa_archive_plain_destroy(generic->raw);
+        free(generic);
+        return -1;
+    }
+    /*
+     * GHSA-2743-p9gf-pcww
+     * Test for regression
+     */
+    generic = neo_aa_archive_generic_from_path("pbzz_short.bin");
+    if (generic) {
+        fprintf(stderr,"neo_aa_archive_generic_from_encoded_data() was supposed to fail with pbzzShort.aar\n");
+        neo_aa_archive_plain_destroy(generic->raw);
+        free(generic);
+        return -1;
+    }
 
     printf("\n\n\nend tests (tests were successful! ignore STDERR as those tests are intended to fail)\n");
     return 0;

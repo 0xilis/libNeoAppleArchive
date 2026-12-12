@@ -716,7 +716,18 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
         return genericArchive;
     }
     if ((magic & 0x00FFFFFF) == PBZ__MAGIC) {
+        if (encodedSize < 0xC) {
+            NEO_AA_LogError("pbz data too short\n");
+            return NULL;
+        }
         /* pbz* type, so must be compressed archive */
+        /*
+         * TODO:
+         *
+         * Reading fields like FLIP_32(*((uint32_t *)(data + 0x10)));
+         * is an absolute terrible and unreadable way of doing it.
+         * In the future, make this better, perhaps with structs...
+         */
         char compressionType = magic >> 24;
         if (compressionType == 'e') {
             size_t fileHeaderMagic = 0xC;
@@ -804,7 +815,15 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
         } else if (compressionType == 'z') {
             /* type is ZLIB */
             /* compressed size of aar is stored at 0x18 in binary */
+            if (encodedSize < 0x1C) {
+                NEO_AA_LogError("pbz data too short\n");
+                return NULL;
+            }
             size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
+            if (compressedSize > encodedSize - 0x1C) {
+                NEO_AA_LogError("compressed size is larger than the remaining data\n");
+                return NULL;
+            }
             /* uncompressed size of aar is stored at 0x10 in binary */
             size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
             uint8_t *encodedRAWData = calloc(1, uncompressedSize);
@@ -839,7 +858,15 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
         } else if (compressionType == 'b') {
             /* type is LZBIPMAP */
             /* compressed size of aar is stored at 0x18 in binary */
+            if (encodedSize < 0x1C) {
+                NEO_AA_LogError("pbz data too short\n");
+                return NULL;
+            }
             size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
+            if (compressedSize > encodedSize - 0x1C) {
+                NEO_AA_LogError("compressed size is larger than the remaining data\n");
+                return NULL;
+            }
             /* uncompressed size of aar is stored at 0x10 in binary */
             size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
             uint8_t *encodedRAWData = malloc(uncompressedSize);
@@ -878,7 +905,15 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
         } else if (compressionType == 'm') {
             /* type is LZRAVEN (formerly known as LZMAMMOTH */
             /* compressed size of aar is stored at 0x18 in binary */
+            if (encodedSize < 0x1C) {
+                NEO_AA_LogError("pbz data too short\n");
+                return NULL;
+            }
             size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
+            if (compressedSize > encodedSize - 0x1C) {
+                NEO_AA_LogError("compressed size is larger than the remaining data\n");
+                return NULL;
+            }
             /* uncompressed size of aar is stored at 0x10 in binary */
             size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
             uint8_t *encodedRAWData = calloc(1, uncompressedSize);
