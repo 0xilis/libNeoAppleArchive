@@ -705,9 +705,18 @@ NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t enco
     } else {
         aea->isEncrypted = false;
         struct aea_root_header* rootHeader = &aea->rootHeader;
+        int checksumAlgorithm = rootHeader->checksumAlgorithm;
+        if (checksumAlgorithm < 0 || checksumAlgorithm >= (int)(sizeof(checksumSizes) / sizeof(checksumSizes[0]))) {
+            NEO_AA_LogErrorF("invalid checksumAlgorithm: %d\n", checksumAlgorithm);
+            free(aea->profileDependent);
+            free(aea->signature);
+            free(aea->authData);
+            free(aea);
+            return NULL;
+        }
         size_t off = 0, 
                clusterSize = sizeof(struct aea_cluster_header) * 10, 
-               segmentHeaderSize = 8 + checksumSizes[rootHeader->checksumAlgorithm];
+               segmentHeaderSize = 8 + checksumSizes[checksumAlgorithm];
         size_t i = 0;
         aea->clusters = calloc(1, clusterSize);
         if (!aea->clusters) {
@@ -1176,6 +1185,15 @@ uint8_t *neo_aea_extract_data(
          * creates new structs for each of them in order to
          * parse them in the right format
          */
+        int checksumAlgorithm = rootHeader->checksumAlgorithm;
+        if (checksumAlgorithm < 0 || checksumAlgorithm >= (int)(sizeof(checksumSizes) / sizeof(checksumSizes[0]))) {
+            NEO_AA_LogErrorF("invalid checksumAlgorithm: %d\n", checksumAlgorithm);
+            if (HAS_ASYMMETRIC_ENCRYPTION(aea->profileID)) {
+                free(symmKey);
+            }
+            free(mainKey);
+            return NULL;
+        }
         if (!decrypt_clusters(aea, mainKey, rootHeader, 8 + checksumSizes[rootHeader->checksumAlgorithm])) {
             NEO_AA_LogError("Failed to decrypt clusters\n");
             if (HAS_ASYMMETRIC_ENCRYPTION(aea->profileID)) {

@@ -356,12 +356,10 @@ static int neo_aa_archive_plain_write_buffer_safe(NeoAAArchivePlain plainArchive
          */
         if (encodedBlobDataSize > bufferSize - headerSize || headerSize > bufferSize) {
             NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
-            free(buffer);
             return 0;
         }
         if (encodedBlobDataSize + headerSize > bufferSize - offset) {
             NEO_AA_LogError("offset overflows\n");
-            free(buffer);
             return 0;
         }
         offset += headerSize + encodedBlobDataSize;
@@ -406,12 +404,10 @@ int neo_aa_archive_plain_write_buffer(NeoAAArchivePlain plainArchive, uint8_t *b
          */
         if (encodedBlobDataSize > SIZE_MAX - headerSize) {
             NEO_AA_LogError("encodedBlobDataSize+headerSize overflows\n");
-            free(buffer);
             return 0;
         }
         if (encodedBlobDataSize + headerSize > SIZE_MAX - offset) {
             NEO_AA_LogError("offset overflows\n");
-            free(buffer);
             return 0;
         }
         offset += headerSize + encodedBlobDataSize;
