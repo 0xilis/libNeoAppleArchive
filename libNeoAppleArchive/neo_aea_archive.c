@@ -1697,10 +1697,7 @@ NeoAAArchivePlain neo_aa_archive_plain_with_neo_aea_archive(NeoAEAArchive aea) {
 }
 
 uint32_t neo_aea_profile(NeoAEAArchive aea) {
-    if (!aea) {
-        NEO_AA_LogError("aea is NULL\n");
-        return NULL;
-    }
+    NEO_AA_NullParamAssert(aea);
     return aea->profileID;
 }
 
