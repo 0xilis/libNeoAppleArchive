@@ -2298,7 +2298,11 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
+#ifndef O_BINARY
         int tempFD = open(tempPath, O_RDWR | O_CREAT | O_EXCL, 0600);
+#else
+        int tempFD = open(tempPath, O_RDWR | O_CREAT | O_EXCL | O_BINARY, 0600);
+#endif
 
         if (tempFD < 0) {
             NEO_AA_LogError("failed to create temporary archive\n");
@@ -2370,7 +2374,11 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
+#ifndef O_BINARY
         int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL, 0600);
+#else
+        int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
+#endif
 
         if (tempFD < 0) {
             goto cleanup;
@@ -2494,7 +2502,11 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
             goto cleanup;
         }
 
+#ifndef O_BINARY
         int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL, 0600);
+#else
+        int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
+#endif
 
         if (tempFD < 0) {
             neo_aa_archive_plain_destroy_nozero(genericArchive->raw);
