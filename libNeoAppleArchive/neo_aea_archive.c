@@ -808,17 +808,30 @@ NeoAEAArchive neo_aea_with_encoded_data(uint8_t *encodedData, size_t encodedData
         NEO_AA_LogError("neo_aea_with_encoded_data was fed NULL encodedData\n");
         return 0;
     }
-    uint8_t *encodedDataCopy = malloc(encodedDataSize);
-    if (!encodedDataCopy) {
-        NEO_AA_ErrorHeapAlloc();
-        return 0;
-    }
-    memcpy(encodedDataCopy, encodedData, encodedDataSize);
-    NeoAEAArchive aea = neo_aea_with_encoded_data_nocopy(encodedDataCopy, encodedDataSize);
-    if (!aea) {
-        free(encodedDataCopy);
-        return NULL;
-    }
+    /*
+    * uint8_t *encodedDataCopy = malloc(encodedDataSize);
+    * if (!encodedDataCopy) {
+    *     NEO_AA_ErrorHeapAlloc();
+    *     return 0;
+    * }
+    * memcpy(encodedDataCopy, encodedData, encodedDataSize);
+    * NeoAEAArchive aea = neo_aea_with_encoded_data_nocopy(encodedDataCopy, encodedDataSize);
+    * if (!aea) {
+    *     free(encodedDataCopy);
+    *     return NULL;
+    * }
+    */
+
+    /*
+     * TODO:
+     *
+     * nocopy variant currently is not finished and copies encodedData...
+     * yes, i know that's extremely stupid.
+     *
+     * I will later update it so that it correctly does use encodedData with no copy...
+     * until then, just have this function be a wrapper. :/
+     */
+    NeoAEAArchive aea = neo_aea_with_encoded_data_nocopy(encodedData, encodedDataSize);
     return aea;
 }
 

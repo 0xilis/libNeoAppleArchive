@@ -256,7 +256,7 @@ int neo_aea_extract_to_path(
 
 NeoAEAArchive neo_aea_with_path(const char *path);
 NeoAEAArchive neo_aea_with_encoded_data(uint8_t *encodedData, size_t encodedDataSize);
-NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t encodedDataSize);
+NeoAEAArchive neo_aea_with_encoded_data_nocopy(uint8_t *encodedData, size_t encodedDataSize); /* NOTICE: This function is incomplete, please use neo_aea_with_encoded_data in the meantime */
 uint8_t *neo_aea_extract_data(
     NeoAEAArchive aea, 
     size_t *size, 
@@ -275,7 +275,7 @@ int neo_aea_verify(NeoAEAArchive aea, uint8_t *publicKey);
 
 NeoAEAArchive neo_aea_archive_with_path(const char *path);
 NeoAEAArchive neo_aea_archive_with_encoded_data(uint8_t *encodedData, size_t encodedDataSize);
-NeoAEAArchive neo_aea_archive_with_encoded_data_nocopy(uint8_t *encodedData, size_t encodedDataSize);
+NeoAEAArchive neo_aea_archive_with_encoded_data_nocopy(uint8_t *encodedData, size_t encodedDataSize); /* NOTICE: This function is incomplete, please use neo_aea_archive_with_encoded_data in the meantime */
 uint8_t *neo_aea_archive_extract_data(
     NeoAEAArchive aea, 
     size_t *size, 
