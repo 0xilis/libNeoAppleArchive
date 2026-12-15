@@ -877,11 +877,8 @@ NeoAEAArchive neo_aea_with_path(const char *path) {
         return NULL;
     }
     fclose(fp);
-    NeoAEAArchive aea = neo_aea_with_encoded_data_nocopy(encodedData, encodedDataSize);
-    if (!aea) {
-        free(encodedData);
-        return NULL;
-    }
+    NeoAEAArchive aea = neo_aea_with_encoded_data(encodedData, encodedDataSize);
+    free(encodedData);
     return aea;
 }
 
