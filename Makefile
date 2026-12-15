@@ -38,16 +38,18 @@ ifeq ($(EXCLUDE_AEA_SUPPORT), 1)
   CFLAGS += -DEXCLUDE_AEA_SUPPORT=1
 endif
 
+ifeq ($(OS),Windows_NT)
+  SHARED_LIB = build/libNeoAppleArchive.dll
+  SHARED_FLAGS = -shared
+else ifeq ($(OS),Darwin)
+  SHARED_LIB = build/libNeoAppleArchive.dylib
+  SHARED_FLAGS = -dynamiclib -install_name @rpath/libNeoAppleArchive.dylib
+else
+  SHARED_LIB = build/libNeoAppleArchive.so
+  SHARED_FLAGS = -shared
+endif
+
 output: $(buildDir) $(libzbitmapBuildDir)
-	@# Ensure we have dependencies installed...
-	@set -e; \
-	for dep in openssl zlib liblzma; do \
-		if ! pkg-config --exists "$$dep"; then \
-			echo "Missing dependency: $$dep (pkg-config could not find it)."; \
-			echo "Install the development package for $$dep, then try again."; \
-			exit 1; \
-		fi; \
-	done
 	@# Ensure we have our submodules...
 	@set -e; \
 	for dir in libNeoAppleArchive/compression/lzfse libNeoAppleArchive/compression/libzbitmap; do \
@@ -77,7 +79,13 @@ output: $(buildDir) $(libzbitmapBuildDir)
 		$(CC) -c libNeoAppleArchive/asn1parse.c -o build/obj/asn1parse.o $(CFLAGS); \
 	fi
 	@ar rcs build/usr/lib/libNeoAppleArchive.a build/obj/*.o
-	@ # TODO: Build shared libraries for Windows/Mac/Linux/Others
+	@ # Build shared library for Windows/Mac/Linux/Others
+	@echo "building shared library..."
+	@$(CC) $(SHARED_FLAGS) -o $(SHARED_LIB) build/obj/*.o \
+		-Lbuild/lzfse/lib -llzfse \
+		-Lbuild/libzbitmap/lib -lzbitmap \
+		$(LDFLAGS) $(shell pkg-config --libs liblzma 2>/dev/null) \
+		-lcrypto -lz -lssl
 
 $(libzbitmapBuildDir):
 	@echo "Creating libzbitmap Directory"

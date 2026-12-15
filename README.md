@@ -29,9 +29,7 @@ If you are currently unsure of what to contribute, here are some easy targets:
 - Include Swift Package Manager support
 - Some functions do not have docs or could use better documentation, as well as no good "welcome to the library!" doc which just generally shows how to use the library.
 - The current Makefile isn't so great and only outputs builds for the current platform the user is running on. Rah! Bad! This should be changed.
-- Another change to the Makefile being it should output dynamic libraries for OS X and Linux. Preferrably BSD and Windows too, but these aren't necessities. I can just add BSD support myself after your PR.
 - Make build system output headers to /build/usr/include
-- Known issue: The LZRAVEN compressed aar in `tests/lzraven.aar` seems to currently not decompress properly specifically on Windows (Linux/OSX is fine!). Look into this.
 
 Check out the [contributing page](https://github.com/0xilis/libNeoAppleArchive/blob/main/CONTRIBUTING.md) learning how to style your code in a similar way to what is expected for libNeoAppleArchive.
 
@@ -50,6 +48,8 @@ If the end result is compressed under ZLIB ends up having the same compressedSiz
 [libzbitmap](https://github.com/eafer/libzbitmap) is owned by Corellium LLC. It is added as a submodule in `libNeoAppleArchive/compression/libzbitmap`, and the Makefile builds it into `build/libzbitmap`.
 
 [zlib](https://zlib.net/) is not linked in the final library but is rather dynamically linked, as it is assumed to already be available on the OS itself.
+
+[liblzma](https://www.tukaani.org/xz/liblzma-api/index.html) is not linked in the final library but is rather dynamically linked, as it is assumed to already be available on the OS itself.
 
 [lzraven](https://github.com/retrowave3/apple-compressions) is an MIT-licensed open source reimplementation of LZRAVEN (formerly known as LZMAMMOTH). The license is placed in 'compression/lzraven/LICENSE' and the code is stored on this repository.
 

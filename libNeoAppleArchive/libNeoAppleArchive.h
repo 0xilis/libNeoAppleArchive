@@ -127,6 +127,8 @@ NeoAAArchivePlain neo_aa_archive_plain_from_directory(const char *dirPath);
 int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPath);
 void neo_aa_extract_aar_to_path(const char *archivePath, const char *outputPath);
 
+const char *libNeoAppleArchive_version(size_t *versionStringSize); /* 1.0 Beta 5 and later */
+
 #if defined(__clang__)
 __attribute__((used, always_inline)) static uint32_t internal_do_not_call_ez_make_field_key(char *buffer) {
 #else

@@ -2554,3 +2554,10 @@ cleanup:
 void neo_aa_extract_aar_to_path(const char *archivePath, const char *outputPath) {
     neo_aa_extract_aar_to_path_err(archivePath, outputPath);
 }
+
+const char *libNeoAppleArchive_version(size_t *versionStringSize) {
+    if (versionStringSize) { /* to prevent callers from needing to call strlen() */
+        *versionStringSize = sizeof("1.0 Beta 5");
+    }
+    return "1.0 Beta 5";
+}
