@@ -84,7 +84,7 @@ output: $(buildDir) $(libzbitmapBuildDir)
 	@$(CC) $(SHARED_FLAGS) -o $(SHARED_LIB) build/obj/*.o \
 		-Lbuild/lzfse/lib -llzfse \
 		-Lbuild/libzbitmap/lib -lzbitmap \
-		$(LDFLAGS) $(shell pkg-config --libs liblzma 2>/dev/null) \
+		$(LDFLAGS) $(or $(shell pkg-config --libs liblzma 2>/dev/null),-llzma) \
 		-lcrypto -lz -lssl
 
 $(libzbitmapBuildDir):
