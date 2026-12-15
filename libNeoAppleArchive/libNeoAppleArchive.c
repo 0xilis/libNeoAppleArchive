@@ -513,7 +513,13 @@ void neo_aa_archive_plain_write_path(NeoAAArchivePlain plainArchive, const char 
         NEO_AA_LogError("filepath is NULL\n");
         return;
     }
-    FILE *fp = fopen(filepath, "w");
+    /*
+     * We need to fopen as binary, or else on Windows platforms, with
+     * archives that have newlines, it will convert to the two-byte
+     * Windows variant when writing our raw AAR, which is problematic
+     * as it will then differ in size than what DAT says.
+     */
+    FILE *fp = fopen(filepath, "wb");
     if (!fp) {
         NEO_AA_LogError("failed to open filepath\n");
         return;
@@ -1229,7 +1235,7 @@ void neo_aa_archive_plain_compress_write_path(NeoAAArchivePlain plain, int algor
         NEO_AA_LogError("path is NULL\n");
         return;
     }
-    FILE *fp = fopen(path, "w");
+    FILE *fp = fopen(path, "wb");
     if (!fp) {
         NEO_AA_LogError("failed to open path\n");
         return;
@@ -1431,7 +1437,7 @@ static NeoAAArchivePlain internal_do_not_call_wrap_file_in_neo_aa(const char *in
         NEO_AA_LogError("Failed to create item\n");
         return NULL;
     }
-    FILE *fp = fopen(inputPath, "r");
+    FILE *fp = fopen(inputPath, "rb");
     if (!fp) {
         neo_aa_archive_item_destroy_nozero(item);
         NEO_AA_LogError("Failed to open input path\n");
