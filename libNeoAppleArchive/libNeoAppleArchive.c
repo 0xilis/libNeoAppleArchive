@@ -25,6 +25,7 @@
 #include <errno.h>
 #if defined(_WIN32) || defined(WIN32)
 #include <windows.h>
+#include <direct.h>
 #include <io.h>
 typedef __int64 neo_off_t;
 #define neo_fseeko _fseeki64
@@ -1637,6 +1638,64 @@ static char *neo_aa_windows_sanitize_path(const char *path) {
 
 #endif
 
+static int neo_aa_create_temp_directory(char *path, size_t pathSize) {
+    if (!path || pathSize == 0) {
+        return -1;
+    }
+
+#ifdef _WIN32
+    char tempDir[MAX_PATH];
+
+    DWORD len = GetTempPathA((DWORD)sizeof(tempDir), tempDir);
+
+    if (len == 0 || len >= sizeof(tempDir)) {
+        return -1;
+    }
+
+    char tempFile[MAX_PATH];
+
+    if (!GetTempFileNameA(tempDir, "naa", 0, tempFile)) {
+        return -1;
+    }
+
+    if (!DeleteFileA(tempFile)) {
+        return -1;
+    }
+
+    if (strlen(tempFile) >= pathSize) {
+        return -1;
+    }
+
+    if (!CreateDirectoryA(tempFile, NULL)) {
+        return -1;
+    }
+
+    strcpy(path, tempFile);
+
+    return 0;
+
+#else
+
+    const char *tempDir = getenv("TMPDIR");
+
+    if (!tempDir || !tempDir[0]) {
+        tempDir = "/tmp";
+    }
+
+    int len = snprintf(path, pathSize, "%s/neo_aa_extract_XXXXXX", tempDir);
+
+    if (len < 0 || (size_t)len >= pathSize) {
+        return -1;
+    }
+
+    if (!mkdtemp(path)) {
+        return -1;
+    }
+
+    return 0;
+#endif
+}
+
 static int neo_aa_extract_raw_aar_to_path_err(const char *archivePath, const char *outputPath) {
     if (!archivePath || !outputPath || !outputPath[0]) {
         NEO_AA_LogError("invalid path\n");
@@ -2185,15 +2244,7 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
 
     char tempDirectory[PATH_MAX];
 
-    int tempDirectoryLength = snprintf(tempDirectory, sizeof(tempDirectory), "%s/neo_aa_extract_XXXXXX", tempDir);
-
-    if (tempDirectoryLength < 0 || (size_t)tempDirectoryLength >= sizeof(tempDirectory)) {
-        fclose(archive);
-        NEO_AA_LogError("temporary directory path too long\n");
-        return -1;
-    }
-
-    if (!mkdtemp(tempDirectory)) {
+    if (neo_aa_create_temp_directory(tempDirectory, sizeof(tempDirectory)) != 0) {
         fclose(archive);
         NEO_AA_LogError("failed to create temporary directory\n");
         return -1;
