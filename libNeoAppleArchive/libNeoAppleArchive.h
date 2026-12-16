@@ -25,14 +25,9 @@ extern "C" {
 
 struct neo_pbzx_archived_directory_header {
     uint32_t magic;
-    uint32_t reserved_0;
-    uint8_t reserved_1;
-    uint8_t mystery; /* always 0x40 */
-    uint16_t reserved_2;
-    uint32_t reserved_3;
-    uint32_t uncompressedSize;
-    uint32_t reserved_4;
-    uint32_t compressedSize;
+    uint64_t blockSize; /* default 0x400000 in pbz */
+    uint64_t uncompressedSize;
+    uint64_t compressedSize;
 };
 
 struct neo_aa_header_impl {
@@ -168,6 +163,13 @@ typedef enum {
     NEO_FIELD_TYPE_BLOB = (uint32_t)5,
 } NeoFieldTypes;
 #endif
+
+/*
+ * TODO:
+ * In the future, implement compression functions that can use other chunk
+ * sizes other than the default, such as 0x1000000
+ */
+#define NEO_PBZE_CHUNK_SIZE 0x400000
 
 #include "neo_aa_header.h"
 #ifndef EXCLUDE_AEA_SUPPORT

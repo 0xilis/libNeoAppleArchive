@@ -18,6 +18,8 @@ extern "C" {
 
 uint32_t internal_do_not_call_flip_edian_32(uint32_t num);
 #define FLIP_32(x) internal_do_not_call_flip_edian_32(x)
+uint64_t internal_do_not_call_flip_edian_64(uint64_t num);
+#define FLIP_64(x) internal_do_not_call_flip_edian_64(x)
 
 /*
  * WARNING: DO NOT USE NEO_AA_NullParamAssert()
@@ -47,6 +49,10 @@ int internal_do_not_call_inflate_stream(FILE *src, FILE *dst, uint64_t compresse
 int internal_do_not_call_inflate_stream(FILE *src, FILE *dst, uint64_t compressedSize);
 int internal_do_not_call_lzma_stream(FILE *src, FILE *dst, uint64_t archiveSize);
 size_t internal_do_not_call_strnlen(const char *s, size_t maxlen);
+int internal_do_not_call_decompress_blocks(FILE *src, FILE *dst, uint64_t archiveSize, int algorithm);
+
+int neo_aa_archive_plain_compress_chunk(int algorithm, uint8_t *output, size_t outputCapacity, const uint8_t *input, size_t inputSize, size_t *outputSize);
+int neo_aa_archive_decompress_chunk(int algorithm, uint8_t *output, size_t outputSize, const uint8_t *input, size_t inputSize);
 
 int neo_aa_header_set_field_uint_err(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t value); /* from neo_aa_header.c */
 int neo_aa_header_set_field_blob_err(NeoAAHeader header, uint32_t key, size_t fieldSize, uint64_t blobSize); /* from neo_aa_header.c */
@@ -59,6 +65,7 @@ int neo_aa_header_set_field_string_err(NeoAAHeader header, uint32_t key, size_t 
 #define PBZB_MAGIC 0x627A6270 /* LZBITMAP */
 #define PBZZ_MAGIC 0x7A7A6270 /* ZLIB */
 #define PBZM_MAGIC 0x6D7A6270 /* LZRAVEN */
+#define PBZX_MAGIC 0x787A6270 /* LZMA */
 
 #if defined(__clang__)
     #define NEO_INTERNAL_API __attribute__((visibility("hidden")))

@@ -8,11 +8,48 @@
 #include "libNeoAppleArchive.h"
 #include "libNeoAppleArchive_internal.h"
 #include "neo_aa_stream.h"
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wstrict-prototypes"
+#endif
+#include <lzfse.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+#include <libzbitmap.h>
 #include <zlib.h>
 #include <lzma.h>
+#include "compression/lzraven/lzraven.h"
+#if defined(_WIN32) || defined(WIN32)
+#include <windows.h>
+#include <direct.h>
+#include <io.h>
+typedef __int64 neo_off_t;
+#define neo_fseeko _fseeki64
+#define neo_ftello _ftelli64
+#else
+typedef off_t neo_off_t;
+#define neo_fseeko fseeko
+#define neo_ftello ftello
+#endif
+
+#define PBZ_FILE_HEADER_SIZE 12
+#define PBZ_BLOCK_HEADER_SIZE 16
+
+static uint64_t neo_read_be64(const uint8_t *buffer) {
+    uint64_t value = 0;
+    for (int i = 0; i < 8; i++) {
+        value = (value << 8) | buffer[i];
+    }
+    return value;
+}
 
 NEO_INTERNAL_API uint32_t internal_do_not_call_flip_edian_32(uint32_t num) {
     return ((num>>24)&0xff) | ((num<<8)&0xff0000) | ((num>>8)&0xff00) | ((num<<24)&0xff000000);
+}
+
+NEO_INTERNAL_API uint64_t internal_do_not_call_flip_edian_64(uint64_t num) {
+    return ((num>>56)&0xff) | ((num>>40)&0xff00) | ((num>>24)&0xff0000) | ((num>>8)&0xff000000) | ((num<<8)&0xff00000000) | ((num<<24)&0xff0000000000) | ((num<<40)&0xff000000000000) | ((num<<56)&0xff00000000000000);
 }
 
 
@@ -327,7 +364,12 @@ NEO_INTERNAL_API int internal_do_not_call_inflate_stream(FILE *src, FILE *dst, u
     int status = Z_OK;
 
     while (remaining > 0 && status != Z_STREAM_END) {
-        size_t amount = remaining > NEO_AA_STREAM_BUFFER_SIZE ? NEO_AA_STREAM_BUFFER_SIZE : (size_t)remaining;
+        size_t amount; 
+        if (remaining > NEO_AA_STREAM_BUFFER_SIZE) {
+            amount = NEO_AA_STREAM_BUFFER_SIZE;
+        } else {
+            amount = (size_t)remaining;
+        }
 
         if (neo_aa_read_exact(src, inBuffer, amount)) {
             goto cleanup;
@@ -583,6 +625,215 @@ NEO_INTERNAL_API size_t internal_do_not_call_strnlen(const char *s, size_t maxle
     }
 
     return len;
+}
+
+
+NEO_INTERNAL_API int internal_do_not_call_decompress_blocks(FILE *src, FILE *dst, uint64_t archiveSize, int algorithm) {
+
+    if (archiveSize < PBZ_FILE_HEADER_SIZE) {
+        NEO_AA_LogError("PBZ archive too short\n");
+        return -1;
+    }
+
+    if (neo_fseeko(src, 0, SEEK_SET) != 0) {
+        return -1;
+    }
+
+    uint8_t fileHeader[PBZ_FILE_HEADER_SIZE];
+
+    if (neo_aa_read_exact(src, fileHeader, sizeof(fileHeader))) {
+        NEO_AA_LogError("failed to read PBZ header\n");
+        return -1;
+    }
+
+    uint64_t blockSize = neo_read_be64(fileHeader + 4);
+
+    if (!blockSize || blockSize > SIZE_MAX || blockSize > NEO_PBZE_CHUNK_SIZE) {
+        NEO_AA_LogError("invalid PBZ block size\n");
+        return -1;
+    }
+
+    uint64_t remaining = archiveSize - PBZ_FILE_HEADER_SIZE;
+    uint64_t totalUncompressedSize = 0;
+
+    while (remaining > 0) {
+        if (remaining < PBZ_BLOCK_HEADER_SIZE) {
+            NEO_AA_LogError("corrupted data: incomplete block header\n");
+            return -1;
+        }
+
+        uint8_t blockHeader[PBZ_BLOCK_HEADER_SIZE];
+
+        if (neo_aa_read_exact(src, blockHeader, sizeof(blockHeader))) {
+            NEO_AA_LogError("failed to read block header\n");
+            return -1;
+        }
+
+        remaining -= PBZ_BLOCK_HEADER_SIZE;
+
+        uint64_t uncompressedSize64 = neo_read_be64(blockHeader);
+        uint64_t compressedSize64 = neo_read_be64(blockHeader + 8);
+
+        if (!uncompressedSize64 || !compressedSize64 ||
+            uncompressedSize64 > blockSize ||
+            compressedSize64 > blockSize ||
+            uncompressedSize64 > SIZE_MAX ||
+            compressedSize64 > SIZE_MAX ||
+            compressedSize64 > remaining) {
+            NEO_AA_LogError("invalid or out-of-bounds block sizes\n");
+            return -1;
+        }
+
+        size_t uncompressedSize = (size_t)uncompressedSize64;
+        size_t compressedSize = (size_t)compressedSize64;
+
+        if (uncompressedSize64 > UINT64_MAX - totalUncompressedSize) {
+            NEO_AA_LogError("uncompressed size overflow\n");
+            return -1;
+        }
+
+        uint8_t *compressed = malloc(compressedSize);
+        uint8_t *uncompressed = malloc(uncompressedSize);
+
+        if (!compressed || !uncompressed) {
+            free(compressed);
+            free(uncompressed);
+            NEO_AA_ErrorHeapAlloc();
+            return -1;
+        }
+
+        if (neo_aa_read_exact(src, compressed, compressedSize)) {
+            free(compressed);
+            free(uncompressed);
+            NEO_AA_LogError("failed to read compressed block\n");
+            return -1;
+        }
+
+        remaining -= compressedSize;
+
+        if (neo_aa_archive_decompress_chunk(algorithm, uncompressed, uncompressedSize, compressed, compressedSize)) {
+            free(compressed);
+            free(uncompressed);
+            NEO_AA_LogError("failed to decompress archive block\n");
+            return -1;
+        }
+
+        if (fwrite(uncompressed, 1, uncompressedSize, dst) != uncompressedSize) {
+            free(compressed);
+            free(uncompressed);
+            NEO_AA_LogError("failed to write decompressed block\n");
+            return -1;
+        }
+
+        totalUncompressedSize += uncompressedSize;
+
+        free(compressed);
+        free(uncompressed);
+    }
+
+    return 0;
+}
+
+NEO_INTERNAL_API int neo_aa_archive_plain_compress_chunk(int algorithm, uint8_t *output, size_t outputCapacity, const uint8_t *input, size_t inputSize, size_t *outputSize) {
+    *outputSize = 0;
+
+    if (algorithm == NEO_AA_COMPRESSION_LZFSE) {
+        size_t size = lzfse_encode_buffer(output, outputCapacity, input, inputSize, NULL);
+
+        if (!size || size > outputCapacity) {
+            NEO_AA_LogError("lzfse compression failed\n");
+            return 1;
+        }
+
+        *outputSize = size;
+        return 0;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_ZLIB) {
+        uLongf size = (uLongf)outputCapacity;
+        int ret = compress2(output, &size, input, (uLong)inputSize, Z_BEST_COMPRESSION);
+        if (ret != Z_OK) {
+            NEO_AA_LogErrorF("zlib compression failed with error code %d\n", ret);
+            return 1;
+        }
+        *outputSize = (size_t)size;
+        return 0;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZBITMAP) {
+        size_t size = 0;
+        int ret = zbm_compress(output, outputCapacity, (uint8_t *)input, inputSize, &size);
+        if (ret) {
+            NEO_AA_LogErrorF("lzbitmap compression failed with error code %d\n", ret);
+            return 1;
+        }
+        *outputSize = size;
+        return 0;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZMA) {
+        size_t size = 0;
+        lzma_ret ret = lzma_easy_buffer_encode(6, LZMA_CHECK_CRC64, NULL, input, inputSize, output, &size, outputCapacity);
+        if (ret != LZMA_OK) {
+            NEO_AA_LogErrorF("lzma compression failed with error code %d\n", (int)ret);
+            return 1;
+        }
+        *outputSize = size;
+        return 0;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZRAVEN) {
+        size_t size = lzraven_encode_buffer(output, outputCapacity, input, inputSize);
+        if (!size || size > outputCapacity) {
+            NEO_AA_LogError("lzraven compression failed\n");
+            return 1;
+        }
+        *outputSize = size;
+        return 0;
+    }
+
+    return 1;
+}
+
+NEO_INTERNAL_API int neo_aa_archive_decompress_chunk(int algorithm, uint8_t *output, size_t outputSize, const uint8_t *input, size_t inputSize) {
+    if (inputSize == outputSize) {
+        memcpy(output, input, outputSize);
+        return 0;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZFSE) {
+        size_t totalOut = lzfse_decode_buffer(output, outputSize, input, inputSize, NULL);
+        return totalOut == outputSize ? 0 : 1;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_ZLIB) {
+        if (inputSize > INT_MAX || outputSize > INT_MAX) {
+            return 1;
+        }
+        int totalOut = internal_do_not_call_inflate(input, (int)inputSize, output, (int)outputSize);
+        return totalOut >= 0 && (size_t)totalOut == outputSize ? 0 : 1;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZBITMAP) {
+        size_t totalOut = 0;
+        int ret = zbm_decompress(output, outputSize, input, inputSize, &totalOut);
+        return !ret && totalOut == outputSize ? 0 : 1;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZRAVEN) {
+        size_t totalOut = lzraven_decode_buffer(output, outputSize, input, inputSize);
+        return totalOut == outputSize ? 0 : 1;
+    }
+
+    if (algorithm == NEO_AA_COMPRESSION_LZMA) {
+        uint64_t memlimit = UINT64_MAX;
+        size_t inputOffset = 0;
+        size_t outputOffset = 0;
+        lzma_ret ret = lzma_stream_buffer_decode(&memlimit, 0, NULL, input, &inputOffset, inputSize, output, &outputOffset, outputSize);
+        return ret == LZMA_OK && inputOffset == inputSize && outputOffset == outputSize ? 0 : 1;
+    }
+
+    return 1;
 }
 
 __attribute__((used)) void internal_do_not_call_neo_aa_thanks(void) {

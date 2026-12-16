@@ -18,10 +18,11 @@
 #endif
 #include <libzbitmap.h>
 #include <zlib.h>
+#include <lzma.h>
+#include "compression/lzraven/lzraven.h"
 #include <fcntl.h>
 #include <dirent.h>
 #include <libgen.h>
-#include "compression/lzraven/lzraven.h"
 #include <errno.h>
 #if defined(_WIN32) || defined(WIN32)
 #include <windows.h>
@@ -685,6 +686,20 @@ NeoAAArchivePlain neo_aa_archive_plain_create_with_aar_path(const char *path) {
     return plainArchive;
 }
 
+static uint64_t neo_read_be64(const uint8_t *buffer) {
+    uint64_t value = 0;
+    for (int i = 0; i < 8; i++) {
+        value = (value << 8) | buffer[i];
+    }
+    return value;
+}
+
+static void neo_write_be64(uint8_t *buffer, uint64_t value) {
+    for (int i = 0; i < 8; i++) {
+        buffer[i] = (uint8_t)(value >> (56 - (i * 8)));
+    }
+}
+
 /*
  * neo_aa_archive_generic_from_encoded_data
  *
@@ -699,8 +714,13 @@ NeoAAArchivePlain neo_aa_archive_plain_create_with_aar_path(const char *path) {
  * On fail, returns 0.
  */
 NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize, uint8_t *data) {
+    if (!data || encodedSize < 4) {
+        NEO_AA_LogError("data is too short\n");
+        return NULL;
+    }
     /* get the first 4 bytes from data, to use as magic. */
-    uint32_t magic = ((uint32_t *)data)[0];
+    uint32_t magic;
+    memcpy(&magic, data, sizeof(magic));
     if (magic == AAR_MAGIC || magic == YAA_MAGIC) {
         /* If magic is AA01 or YAA1, then this is a RAW archive. */
         /* Create the plain archive. */
@@ -728,79 +748,123 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
             return NULL;
         }
         /* pbz* type, so must be compressed archive */
-        /*
-         * TODO:
-         *
-         * Reading fields like FLIP_32(*((uint32_t *)(data + 0x10)));
-         * is an absolute terrible and unreadable way of doing it.
-         * In the future, make this better, perhaps with structs...
-         */
         char compressionType = magic >> 24;
-        if (compressionType == 'e') {
-            size_t fileHeaderMagic = 0xC;
-            size_t blockHeaderSize = 0x10;
-            uint8_t *current = data + fileHeaderMagic;
-            size_t remaining = encodedSize - fileHeaderMagic;
+
+        if (compressionType == 'e' || compressionType == 'z' || compressionType == 'b' || compressionType == 'm' || compressionType == 'x') {
+
+            int algorithm;
+
+            if (compressionType == 'e') {
+                algorithm = NEO_AA_COMPRESSION_LZFSE;
+            } else if (compressionType == 'z') {
+                algorithm = NEO_AA_COMPRESSION_ZLIB;
+            } else if (compressionType == 'b') {
+                algorithm = NEO_AA_COMPRESSION_LZBITMAP;
+            } else if (compressionType == 'm') {
+                algorithm = NEO_AA_COMPRESSION_LZRAVEN;
+            } else {
+                algorithm = NEO_AA_COMPRESSION_LZMA;
+            }
+
+            const size_t fileHeaderSize = 12;
+            const size_t blockHeaderSize = 16;
+
+            if (encodedSize < fileHeaderSize) {
+                NEO_AA_LogError("pbz data too short\n");
+                return NULL;
+            }
+
+            uint64_t blockSize = neo_read_be64(data + 4);
+
+            if (!blockSize || blockSize > SIZE_MAX) {
+                NEO_AA_LogError("invalid PBZ block size\n");
+                return NULL;
+            }
+
+            const uint8_t *current = data + fileHeaderSize;
+            size_t remaining = encodedSize - fileHeaderSize;
+
             size_t totalUncompressedSize = 0;
             size_t totalCompressedSize = 0;
-            uint8_t *encodedRAWData = NULL;
-            uint8_t *currentUncompressedPos = NULL;
-            
+
             while (remaining > 0) {
                 if (remaining < blockHeaderSize) {
-                    NEO_AA_LogError("corrupted data: header too short\n");
+                    NEO_AA_LogError("corrupted data: block header too short\n");
                     return NULL;
                 }
-                size_t blockUncompressedSize = FLIP_32(*((uint32_t *)(current + 0x4)));
-                size_t blockCompressedSize = FLIP_32(*((uint32_t *)(current + 0xC)));
-                size_t blockTotalSize = blockHeaderSize + blockCompressedSize;
-                if (remaining < blockTotalSize) {
+
+                uint64_t blockUncompressedSize64 = neo_read_be64(current);
+                uint64_t blockCompressedSize64 = neo_read_be64(current + 8);
+
+                if (!blockUncompressedSize64 || !blockCompressedSize64 || blockUncompressedSize64 > SIZE_MAX || blockCompressedSize64 > SIZE_MAX) {
+                    NEO_AA_LogError("corrupted data: invalid block sizes\n");
+                    return NULL;
+                }
+
+                size_t blockUncompressedSize = (size_t)blockUncompressedSize64;
+                size_t blockCompressedSize = (size_t)blockCompressedSize64;
+
+                if (blockUncompressedSize > blockSize) {
+                    NEO_AA_LogError("corrupted data: block exceeds declared block size\n");
+                    return NULL;
+                }
+
+                if (blockCompressedSize > remaining - blockHeaderSize) {
                     NEO_AA_LogError("corrupted data: block exceeds buffer\n");
                     return NULL;
                 }
 
+                if (blockUncompressedSize > SIZE_MAX - totalUncompressedSize || blockCompressedSize > SIZE_MAX - totalCompressedSize) {
+                    NEO_AA_LogError("corrupted data: archive size overflow\n");
+                    return NULL;
+                }
+
                 totalUncompressedSize += blockUncompressedSize;
-                totalCompressedSize += blockCompressedSize;  /* Only compressed data portion */
+                totalCompressedSize += blockCompressedSize;
+
+                size_t blockTotalSize = blockHeaderSize + blockCompressedSize;
+
                 current += blockTotalSize;
                 remaining -= blockTotalSize;
             }
 
-            encodedRAWData = malloc(totalUncompressedSize);
+            if (!totalUncompressedSize) {
+                NEO_AA_LogError("corrupted data: empty archive\n");
+                return NULL;
+            }
+
+            uint8_t *encodedRAWData = malloc(totalUncompressedSize);
+
             if (!encodedRAWData) {
                 NEO_AA_ErrorHeapAlloc();
                 return NULL;
             }
 
-            current = data + fileHeaderMagic;
-            remaining = encodedSize - fileHeaderMagic;
-            currentUncompressedPos = encodedRAWData;
+            current = data + fileHeaderSize;
+            remaining = encodedSize - fileHeaderSize;
+
+            uint8_t *currentUncompressedPos = encodedRAWData;
+
             while (remaining > 0) {
-                size_t blockUncompressedSize = FLIP_32(*((uint32_t *)(current + 0x4)));
-                size_t blockCompressedSize = FLIP_32(*((uint32_t *)(current + 0xC)));
-                size_t blockTotalSize = blockHeaderSize + blockCompressedSize;
-                size_t decompressedBytes = lzfse_decode_buffer(
-                    currentUncompressedPos,
-                    blockUncompressedSize,
-                    current + blockHeaderSize,
-                    blockCompressedSize,
-                    0
-                );
-                
-                if (decompressedBytes != blockUncompressedSize) {
+                size_t blockUncompressedSize = (size_t)neo_read_be64(current);
+                size_t blockCompressedSize = (size_t)neo_read_be64(current + 8);
+
+                const uint8_t *blockData = current + blockHeaderSize;
+
+                if (neo_aa_archive_decompress_chunk(algorithm, currentUncompressedPos, blockUncompressedSize, blockData, blockCompressedSize)) {
                     free(encodedRAWData);
-                    NEO_AA_LogError("failed to decompress LZFSE data\n");
+                    NEO_AA_LogError("failed to decompress archive block\n");
                     return NULL;
                 }
-                
+
+                size_t blockTotalSize = blockHeaderSize + blockCompressedSize;
+
                 currentUncompressedPos += blockUncompressedSize;
                 current += blockTotalSize;
                 remaining -= blockTotalSize;
             }
 
-            NeoAAArchivePlain plainArchive = neo_aa_archive_plain_create_with_encoded_data(
-                totalUncompressedSize,
-                encodedRAWData
-            );
+            NeoAAArchivePlain plainArchive = neo_aa_archive_plain_create_with_encoded_data(totalUncompressedSize, encodedRAWData);
             free(encodedRAWData);
 
             if (!plainArchive) {
@@ -808,6 +872,7 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
             }
 
             NeoAAArchiveGeneric genericArchive = malloc(sizeof(struct neo_aa_archive_generic_impl));
+
             if (!genericArchive) {
                 neo_aa_archive_plain_destroy_nozero(plainArchive);
                 NEO_AA_LogError("not enough space to create NeoAAArchiveGeneric\n");
@@ -815,146 +880,17 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_encoded_data(size_t encodedSize,
             }
 
             genericArchive->raw = plainArchive;
-            genericArchive->compression = NEO_AA_COMPRESSION_LZFSE;
+            genericArchive->compression = algorithm;
             genericArchive->uncompressedSize = totalUncompressedSize;
             genericArchive->compressedSize = totalCompressedSize;
-            return genericArchive;
-        } else if (compressionType == 'z') {
-            /* type is ZLIB */
-            /* compressed size of aar is stored at 0x18 in binary */
-            if (encodedSize < 0x1C) {
-                NEO_AA_LogError("pbz data too short\n");
-                return NULL;
-            }
-            size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
-            if (compressedSize > encodedSize - 0x1C) {
-                NEO_AA_LogError("compressed size is larger than the remaining data\n");
-                return NULL;
-            }
-            /* uncompressed size of aar is stored at 0x10 in binary */
-            size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
-            uint8_t *encodedRAWData = calloc(1, uncompressedSize);
-            if (!encodedRAWData) {
-                NEO_AA_ErrorHeapAlloc();
-                return NULL;
-            }
-            int totalOut = internal_do_not_call_inflate(data + 0x1C, (int)compressedSize, encodedRAWData, (int)uncompressedSize);
-            if ((size_t)totalOut != uncompressedSize || totalOut == -1) {
-                free(encodedRAWData);
-                NEO_AA_LogError("failed to decompress ZLIB data\n");
-                return NULL;
-            }
-            NeoAAArchivePlain plainArchive = neo_aa_archive_plain_create_with_encoded_data(uncompressedSize, encodedRAWData);
-            free(encodedRAWData);
-            if (!plainArchive) {
-                /* Failed to create plain archive, return NULL. */
-                return NULL;
-            }
-            NeoAAArchiveGeneric genericArchive = malloc(sizeof(struct neo_aa_archive_generic_impl));
-            if (!genericArchive) {
-                /* Not enough space to create the generic archive. */
-                neo_aa_archive_plain_destroy_nozero(plainArchive);
-                NEO_AA_LogError("not enough space to create NeoAAArchiveGeneric\n");
-                return NULL;
-            }
-            genericArchive->raw = plainArchive;
-            genericArchive->compression = NEO_AA_COMPRESSION_ZLIB;
-            genericArchive->uncompressedSize = uncompressedSize;
-            genericArchive->compressedSize = compressedSize;
-            return genericArchive;
-        } else if (compressionType == 'b') {
-            /* type is LZBIPMAP */
-            /* compressed size of aar is stored at 0x18 in binary */
-            if (encodedSize < 0x1C) {
-                NEO_AA_LogError("pbz data too short\n");
-                return NULL;
-            }
-            size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
-            if (compressedSize > encodedSize - 0x1C) {
-                NEO_AA_LogError("compressed size is larger than the remaining data\n");
-                return NULL;
-            }
-            /* uncompressed size of aar is stored at 0x10 in binary */
-            size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
-            uint8_t *encodedRAWData = malloc(uncompressedSize);
-            if (!encodedRAWData) {
-                NEO_AA_ErrorHeapAlloc();
-                return NULL;
-            }
 
-            size_t decompressedBytes = 0;
-            int failed = zbm_decompress(encodedRAWData, uncompressedSize, data + 0x1C, compressedSize, &decompressedBytes);
-            if (decompressedBytes != uncompressedSize || failed) {
-                free(encodedRAWData);
-                NEO_AA_LogError("failed to decompress LZBITMAP data\n");
-                return NULL;
-            }
-
-            NeoAAArchivePlain plainArchive = neo_aa_archive_plain_create_with_encoded_data(uncompressedSize, encodedRAWData);
-            free(encodedRAWData);
-            if (!plainArchive) {
-                /* Failed to create plain archive, return NULL. */
-                return NULL;
-            }
-
-            NeoAAArchiveGeneric genericArchive = malloc(sizeof(struct neo_aa_archive_generic_impl));
-            if (!genericArchive) {
-                /* Not enough space to create the generic archive. */
-                neo_aa_archive_plain_destroy_nozero(plainArchive);
-                NEO_AA_LogError("not enough space to create NeoAAArchiveGeneric\n");
-                return NULL;
-            }
-            genericArchive->raw = plainArchive;
-            genericArchive->compression = NEO_AA_COMPRESSION_LZBITMAP;
-            genericArchive->uncompressedSize = uncompressedSize;
-            genericArchive->compressedSize = compressedSize;
             return genericArchive;
-        } else if (compressionType == 'm') {
-            /* type is LZRAVEN (formerly known as LZMAMMOTH */
-            /* compressed size of aar is stored at 0x18 in binary */
-            if (encodedSize < 0x1C) {
-                NEO_AA_LogError("pbz data too short\n");
-                return NULL;
-            }
-            size_t compressedSize = FLIP_32(*((uint32_t *)(data + 0x18)));
-            if (compressedSize > encodedSize - 0x1C) {
-                NEO_AA_LogError("compressed size is larger than the remaining data\n");
-                return NULL;
-            }
-            /* uncompressed size of aar is stored at 0x10 in binary */
-            size_t uncompressedSize = FLIP_32(*((uint32_t *)(data + 0x10)));
-            uint8_t *encodedRAWData = calloc(1, uncompressedSize);
-            if (!encodedRAWData) {
-                NEO_AA_ErrorHeapAlloc();
-                return NULL;
-            }
-            size_t totalOut = lzraven_decode_buffer(encodedRAWData, (size_t)uncompressedSize, data + 0x1C, (size_t)compressedSize);
-            if (totalOut != uncompressedSize || !totalOut) {
-                free(encodedRAWData);
-                NEO_AA_LogError("failed to decompress LZRAVEN data\n");
-                return NULL;
-            }
-            NeoAAArchivePlain plainArchive = neo_aa_archive_plain_create_with_encoded_data(uncompressedSize, encodedRAWData);
-            free(encodedRAWData);
-            if (!plainArchive) {
-                /* Failed to create plain archive, return NULL. */
-                return NULL;
-            }
-            NeoAAArchiveGeneric genericArchive = malloc(sizeof(struct neo_aa_archive_generic_impl));
-            if (!genericArchive) {
-                /* Not enough space to create the generic archive. */
-                neo_aa_archive_plain_destroy_nozero(plainArchive);
-                NEO_AA_LogError("not enough space to create NeoAAArchiveGeneric\n");
-                return NULL;
-            }
-            genericArchive->raw = plainArchive;
-            genericArchive->compression = NEO_AA_COMPRESSION_LZRAVEN;
-            genericArchive->uncompressedSize = uncompressedSize;
-            genericArchive->compressedSize = compressedSize;
-            return genericArchive;
+        } else if (compressionType == '4') {
+            /* We currently don't support LZ4 apple archives, sorry! */
+            NEO_AA_LogError("We currently don't support LZ4 apple archives, sorry!\n");
+            return NULL;
         } else {
-            /* We currently don't support non ZLIB/LZFSE/LZBITMAP/LZRAVEN/RAW apple archives, sorry! */
-            NEO_AA_LogError("We currently don't support non ZLIB/LZFSE/LZBITMAP/LZRAVEN/RAW apple archives, sorry!\n");
+            NEO_AA_LogError("unsupported PBZ compression algorithm\n");
             return NULL;
         }
     }
@@ -1021,6 +957,35 @@ NeoAAArchiveGeneric neo_aa_archive_generic_from_path(const char *path) {
     return genericArchive;
 }
 
+static int neo_write_all(int fd, const void *data, size_t size) {
+    const uint8_t *ptr = data;
+
+    while (size > 0) {
+#ifdef _WIN32
+        unsigned int chunk = size > INT_MAX ? INT_MAX : (unsigned int)size;
+        int written = _write(fd, ptr, chunk);
+#else
+        ssize_t written = write(fd, ptr, size);
+#endif
+
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+
+        if (written == 0) {
+            return -1;
+        }
+
+        ptr += written;
+        size -= (size_t)written;
+    }
+
+    return 0;
+}
+
 /*
  * neo_aa_archive_plain_compress_writefd
  *
@@ -1083,143 +1048,132 @@ int neo_aa_archive_plain_compress_writefd(NeoAAArchivePlain plain, int algorithm
         }
         offset += headerSize + encodedBlobDataSize;
     }
-    if (NEO_AA_COMPRESSION_LZFSE == algorithm) {
-        /* TODO: This code sucks. */
-        uint8_t *compressed = malloc(archiveSize + 100);
+
+    /*
+     * TODO:
+     *
+     * This function was coded before I realized I needed to
+     * handle multiple blocks. Currently I have only rewritten
+     * it to handle lzfse, but handle rest later... :P
+     */
+
+    if (NEO_AA_COMPRESSION_LZFSE == algorithm || NEO_AA_COMPRESSION_ZLIB == algorithm || NEO_AA_COMPRESSION_LZBITMAP == algorithm || NEO_AA_COMPRESSION_LZMA == algorithm || NEO_AA_COMPRESSION_LZRAVEN == algorithm) {
+
+        uint32_t magic;
+
+        if (algorithm == NEO_AA_COMPRESSION_LZFSE) {
+            magic = PBZE_MAGIC;
+        } else if (algorithm == NEO_AA_COMPRESSION_ZLIB) {
+            magic = PBZZ_MAGIC;
+        } else if (algorithm == NEO_AA_COMPRESSION_LZBITMAP) {
+            magic = PBZB_MAGIC;
+        } else if (algorithm == NEO_AA_COMPRESSION_LZMA) {
+            magic = PBZX_MAGIC;
+        } else {
+            magic = PBZM_MAGIC;
+        }
+
+        const size_t chunkSize = NEO_PBZE_CHUNK_SIZE;
+
+        size_t compressedCapacity;
+
+        if (algorithm == NEO_AA_COMPRESSION_LZFSE) {
+            if (chunkSize > SIZE_MAX - 4096) {
+                free(buffer);
+                return 0;
+            }
+            compressedCapacity = chunkSize + 4096;
+        } else if (algorithm == NEO_AA_COMPRESSION_ZLIB) {
+            compressedCapacity = (size_t)compressBound((uLong)chunkSize);
+        } else if (algorithm == NEO_AA_COMPRESSION_LZMA) {
+            compressedCapacity = lzma_stream_buffer_bound(chunkSize);
+        } else if (algorithm == NEO_AA_COMPRESSION_LZRAVEN) {
+            compressedCapacity = chunkSize * 2 + 1024;
+        } else {
+            if (chunkSize > (SIZE_MAX - 1024) / 2) {
+                free(buffer);
+                return 0;
+            }
+            compressedCapacity = chunkSize * 2 + 1024;
+        }
+
+        if (!compressedCapacity) {
+            NEO_AA_LogError("failed to calculate compression buffer size\n");
+            free(buffer);
+            return 0;
+        }
+
+        uint8_t *compressed = malloc(compressedCapacity);
         if (!compressed) {
-            NEO_AA_LogError("not enough memory to compress\n");
+            NEO_AA_ErrorHeapAlloc();
             free(buffer);
             return 0;
         }
-        memset(compressed, 0, archiveSize + 100);
 
-        struct neo_pbzx_archived_directory_header *ptr = (struct neo_pbzx_archived_directory_header *)compressed;
-        ptr->magic = PBZE_MAGIC;
-        ptr->mystery = 0x40;
-        ptr->uncompressedSize = FLIP_32((uint32_t)archiveSize);
+        uint8_t pbzHeader[12];
 
-        /* Skip past header */
-        compressed += sizeof(struct neo_pbzx_archived_directory_header);
+        memcpy(pbzHeader, &magic, sizeof(magic));
+        neo_write_be64(pbzHeader + 4, chunkSize);
 
-        size_t compressedSize = lzfse_encode_buffer(compressed, (archiveSize + 100) - sizeof(struct neo_pbzx_archived_directory_header), (uint8_t *)buffer, archiveSize, 0);
+        if (neo_write_all(fd, pbzHeader, sizeof(pbzHeader))) {
+            NEO_AA_LogError("failed to write PBZ header\n");
+            free(compressed);
+            free(buffer);
+            return 0;
+        }
 
-        ptr->compressedSize = FLIP_32((uint32_t)compressedSize);
+        size_t remaining = archiveSize;
+        size_t inputOffset = 0;
+
+        while (remaining > 0) {
+            size_t currentChunkSize = remaining;
+
+            if (currentChunkSize > chunkSize) {
+                currentChunkSize = chunkSize;
+            }
+
+            size_t compressedSize = 0;
+
+            if (neo_aa_archive_plain_compress_chunk(algorithm, compressed, compressedCapacity, buffer + inputOffset, currentChunkSize, &compressedSize)) {
+                NEO_AA_LogError("failed to compress archive chunk\n");
+                free(compressed);
+                free(buffer);
+                return 0;
+            }
+
+            const uint8_t *outputData = compressed;
+            size_t outputSize = compressedSize;
+
+            if (compressedSize >= currentChunkSize) {
+                outputData = buffer + inputOffset;
+                outputSize = currentChunkSize;
+            }
+
+            uint8_t chunkHeader[16];
+
+            neo_write_be64(chunkHeader, currentChunkSize);
+            neo_write_be64(chunkHeader + 8, outputSize);
+
+            if (neo_write_all(fd, chunkHeader, sizeof(chunkHeader))) {
+                NEO_AA_LogError("failed to write chunk header\n");
+                free(compressed);
+                free(buffer);
+                return 0;
+            }
+
+            if (neo_write_all(fd, outputData, outputSize)) {
+                NEO_AA_LogError("failed to write chunk data\n");
+                free(compressed);
+                free(buffer);
+                return 0;
+            }
+
+            inputOffset += currentChunkSize;
+            remaining -= currentChunkSize;
+        }
+
+        free(compressed);
         free(buffer);
-
-        write(fd, compressed - sizeof(struct neo_pbzx_archived_directory_header), compressedSize + sizeof(struct neo_pbzx_archived_directory_header));
-        /* Go back to header since this is the pointer malloc gave us */
-        free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-        return 1;
-    } else if (NEO_AA_COMPRESSION_ZLIB == algorithm) {
-        uint8_t *compressed = malloc(archiveSize + 100);
-        if (!compressed) {
-            NEO_AA_LogError("not enough memory to compress\n");
-            free(buffer);
-            return 0;
-        }
-        memset(compressed, 0, archiveSize + 100);
-
-        struct neo_pbzx_archived_directory_header *ptr = (struct neo_pbzx_archived_directory_header *)compressed;
-        ptr->magic = PBZZ_MAGIC;
-        ptr->mystery = 0x40;
-        ptr->uncompressedSize = FLIP_32((uint32_t)archiveSize);
-
-        /* Skip past header */
-        compressed += sizeof(struct neo_pbzx_archived_directory_header);
-
-        size_t compressedSize = archiveSize + 100 - sizeof(struct neo_pbzx_archived_directory_header);
-#if defined(_WIN32) || defined(WIN32)
-        /*
-         * needs to be uLongf * or gcc wines when compiling for Windows/mingw
-         *
-         * TODO: there is probably a better way to do this
-         */
-        uLongf compressedSizeWindowsWorkaround = (uLongf)compressedSize;
-        int ret = compress2(compressed, &compressedSizeWindowsWorkaround, (const Bytef *)buffer, archiveSize, Z_BEST_COMPRESSION);
-        compressedSize = (size_t)compressedSizeWindowsWorkaround;
-#else
-        int ret = compress2(compressed, &compressedSize, (const Bytef *)buffer, archiveSize, Z_BEST_COMPRESSION);
-#endif
-        if (ret != Z_OK) {
-            NEO_AA_LogErrorF("zlib compression failed with error code %d\n", ret);
-            free(buffer);
-            free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-            return 0;
-        }
-
-        ptr->compressedSize = FLIP_32((uint32_t)compressedSize);
-        free(buffer);
-
-        write(fd, compressed - sizeof(struct neo_pbzx_archived_directory_header), compressedSize + sizeof(struct neo_pbzx_archived_directory_header));
-        /* Go back to header since this is the pointer malloc gave us */
-        free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-        return 1;
-    } else if (NEO_AA_COMPRESSION_LZBITMAP == algorithm) {
-        /* TODO: This code sucks. */
-        uint8_t *compressed = malloc(archiveSize + 100);
-        if (!compressed) {
-            NEO_AA_LogError("not enough memory to compress\n");
-            free(buffer);
-            return 0;
-        }
-        memset(compressed, 0, archiveSize + 100);
-
-        struct neo_pbzx_archived_directory_header *ptr = (struct neo_pbzx_archived_directory_header *)compressed;
-        ptr->magic = PBZB_MAGIC;
-        ptr->mystery = 0x40;
-        ptr->uncompressedSize = FLIP_32((uint32_t)archiveSize);
-
-        /* Skip past header */
-        compressed += sizeof(struct neo_pbzx_archived_directory_header);
-
-        size_t compressedSize;
-        int errorCode = zbm_compress(compressed, (archiveSize + 100) - sizeof(struct neo_pbzx_archived_directory_header), (uint8_t *)buffer, archiveSize, &compressedSize);
-        if (errorCode) {
-            NEO_AA_LogErrorF("lzbitmap compression failed with error code %d\n", errorCode);
-            free(buffer);
-            free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-            return 0;
-        }
-
-        ptr->compressedSize = FLIP_32((uint32_t)compressedSize);
-        free(buffer);
-
-        write(fd, compressed - sizeof(struct neo_pbzx_archived_directory_header), compressedSize + sizeof(struct neo_pbzx_archived_directory_header));
-        /* Go back to header since this is the pointer malloc gave us */
-        free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-        return 1;
-    } else if (NEO_AA_COMPRESSION_LZRAVEN == algorithm) {
-        /* TODO: This code sucks. */
-        uint8_t *compressed = malloc(archiveSize + 100);
-        if (!compressed) {
-            NEO_AA_LogError("not enough memory to compress\n");
-            free(buffer);
-            return 0;
-        }
-        memset(compressed, 0, archiveSize + 100);
-
-        struct neo_pbzx_archived_directory_header *ptr = (struct neo_pbzx_archived_directory_header *)compressed;
-        ptr->magic = PBZM_MAGIC;
-        ptr->mystery = 0x40;
-        ptr->uncompressedSize = FLIP_32((uint32_t)archiveSize);
-
-        /* Skip past header */
-        compressed += sizeof(struct neo_pbzx_archived_directory_header);
-
-        size_t compressedSize = lzraven_encode_buffer(compressed, (archiveSize + 100) - sizeof(struct neo_pbzx_archived_directory_header), (uint8_t *)buffer, archiveSize);
-        if (!compressedSize) {
-            NEO_AA_LogError("compressedSize==0\n");
-            free(buffer);
-            free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
-            return 0;
-        }
-
-        ptr->compressedSize = FLIP_32((uint32_t)compressedSize);
-        free(buffer);
-
-        write(fd, compressed - sizeof(struct neo_pbzx_archived_directory_header), compressedSize + sizeof(struct neo_pbzx_archived_directory_header));
-        /* Go back to header since this is the pointer malloc gave us */
-        free(compressed - sizeof(struct neo_pbzx_archived_directory_header));
         return 1;
     }
     NEO_AA_LogError("this algorithm is currently not supported\n");
@@ -2270,108 +2224,33 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
 
     int result = -1;
 
-    if (compressionType == 'z') {
-        /* ZLIB */
-        if (archiveSize < 0x1C) {
-            NEO_AA_LogError("invalid PBZZ header\n");
-            goto cleanup;
+    
+    if (compressionType == 'e' || compressionType == 'z' || compressionType == 'b' || compressionType == 'm' || compressionType == 'x') {
+
+        int algorithm;
+
+        switch (compressionType) {
+            case 'e':
+                algorithm = NEO_AA_COMPRESSION_LZFSE;
+                break;
+            case 'z':
+                algorithm = NEO_AA_COMPRESSION_ZLIB;
+                break;
+            case 'b':
+                algorithm = NEO_AA_COMPRESSION_LZBITMAP;
+                break;
+            case 'm':
+                algorithm = NEO_AA_COMPRESSION_LZRAVEN;
+                break;
+            case 'x':
+                algorithm = NEO_AA_COMPRESSION_LZMA;
+                break;
+            default:
+                goto cleanup;
         }
 
-        uint8_t header[0x1C];
-
-        if (neo_fseeko(archive, 0, SEEK_SET) != 0 ||
-            neo_aa_read_exact(archive, header, sizeof(header))) {
-            NEO_AA_LogError("failed to read PBZZ header\n");
-            goto cleanup;
-        }
-
-        uint32_t uncompressedSize = ((uint32_t)header[0x10] << 24) | ((uint32_t)header[0x11] << 16) | ((uint32_t)header[0x12] << 8) | ((uint32_t)header[0x13]);
-
-        uint32_t compressedSize = ((uint32_t)header[0x18] << 24) | ((uint32_t)header[0x19] << 16) | ((uint32_t)header[0x1A] << 8) | ((uint32_t)header[0x1B]);
-
-        if ((uint64_t)compressedSize > (uint64_t)(archiveSize - 0x1C)) {
-            NEO_AA_LogError("compressed data exceeds archive bounds\n");
-            goto cleanup;
-        }
-
-        if (neo_fseeko(archive, 0x1C, SEEK_SET) != 0) {
-            NEO_AA_LogError("(neo_fseeko(archive, 0x1C, SEEK_SET) != 0)\n");
-            goto cleanup;
-        }
-
-#ifndef O_BINARY
-        int tempFD = open(tempPath, O_RDWR | O_CREAT | O_EXCL, 0600);
-#else
-        int tempFD = open(tempPath, O_RDWR | O_CREAT | O_EXCL | O_BINARY, 0600);
-#endif
-
-        if (tempFD < 0) {
-            NEO_AA_LogError("failed to create temporary archive\n");
-            goto cleanup;
-        }
-
-        FILE *tempFile = fdopen(tempFD, "w+b");
-
-        if (!tempFile) {
-            close(tempFD);
-            unlink(tempPath);
-            NEO_AA_LogError("fdopen(tempFD, \"w+b\") failed\n");
-            goto cleanup;
-        }
-
-        if (internal_do_not_call_inflate_stream(archive, tempFile, compressedSize)) {
-            NEO_AA_LogError("failed to decompress ZLIB data\n");
-            fclose(tempFile);
-            goto cleanup;
-        }
-
-        if (fflush(tempFile) != 0) {
-            fclose(tempFile);
-            NEO_AA_LogError("failed to flush tempFile\n");
-            goto cleanup;
-        }
-
-        if (neo_fseeko(tempFile, 0, SEEK_END) != 0) {
-            fclose(tempFile);
-            NEO_AA_LogError("(neo_fseeko(tempFile, 0, SEEK_END)\n");
-            goto cleanup;
-        }
-
-        neo_off_t actualSize = neo_ftello(tempFile);
-
-        if (actualSize < 0 || (uint64_t)actualSize != (uint64_t)uncompressedSize) {
-            NEO_AA_LogError("incorrect decompressed size\n");
-            fclose(tempFile);
-            goto cleanup;
-        }
-
-        if (neo_fseeko(tempFile, 0, SEEK_SET) != 0) {
-            fclose(tempFile);
-            NEO_AA_LogError("(neo_fseeko(tempFile, 0, SEEK_SET) != 0)\n");
-            goto cleanup;
-        }
-
-        uint8_t rawMagicBytes[4];
-
-        if (neo_aa_read_exact(tempFile, rawMagicBytes, sizeof(rawMagicBytes))) {
-            fclose(tempFile);
-            NEO_AA_LogError("failed to read magic\n");
-            goto cleanup;
-        }
-
-        uint32_t rawMagic;
-        memcpy(&rawMagic, rawMagicBytes, sizeof(rawMagic));
-
-        if (rawMagic != AAR_MAGIC && rawMagic != YAA_MAGIC) {
-            NEO_AA_LogError("decompressed data is not a RAW archive\n");
-            fclose(tempFile);
-            goto cleanup;
-        }
-
-        fclose(tempFile);
-    } else if (compressionType == 'x') {
-        /* PBZX / XZ (LZMA2) */
-        if (neo_fseeko(archive, 0, SEEK_SET) != 0) {
+        if ((uint64_t)archiveSize > UINT64_MAX) {
+            NEO_AA_LogError("invalid archive size\n");
             goto cleanup;
         }
 
@@ -2382,6 +2261,7 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
 #endif
 
         if (tempFD < 0) {
+            NEO_AA_LogError("failed to create temporary archive\n");
             goto cleanup;
         }
 
@@ -2390,22 +2270,29 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
         if (!tempFile) {
             close(tempFD);
             unlink(tempPath);
+            NEO_AA_LogError("failed to open temporary archive stream\n");
             goto cleanup;
         }
 
-        int decompressResult = internal_do_not_call_lzma_stream(archive, tempFile, (uint64_t)archiveSize);
+        int decompressResult = internal_do_not_call_decompress_blocks(archive, tempFile, (uint64_t)archiveSize, algorithm);
 
         if (decompressResult != 0 || fflush(tempFile) != 0) {
             fclose(tempFile);
             unlink(tempPath);
-            NEO_AA_LogError("failed to decompress LZMA data\n");
+            NEO_AA_LogError("failed to decompress archive blocks\n");
             goto cleanup;
         }
 
         if (fclose(tempFile) != 0) {
             unlink(tempPath);
+            NEO_AA_LogError("failed to close temporary archive\n");
             goto cleanup;
         }
+
+        /*
+         * Verify that the decompressed output is a valid
+         * RAW archive before attempting extraction.
+         */
 
         FILE *checkFile = fopen(tempPath, "rb");
 
@@ -2415,12 +2302,13 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
 
         uint8_t rawMagicBytes[4];
 
-        int invalidMagic = neo_aa_read_exact(checkFile, rawMagicBytes, 4);
+        int invalidMagic = neo_aa_read_exact(checkFile, rawMagicBytes, sizeof(rawMagicBytes));
 
         fclose(checkFile);
 
         if (invalidMagic) {
             unlink(tempPath);
+            NEO_AA_LogError("failed to read decompressed archive magic\n");
             goto cleanup;
         }
 
@@ -2467,77 +2355,8 @@ int neo_aa_extract_aar_to_path_err(const char *archivePath, const char *outputPa
         printf("The pbzs / LZSK compression implementation is not yet in this library. Thank you for reading the comment above and implementing this very undocumented yet extremely important algorithm yourself. Please keep in mind that libNeoAppleArchive is MIT licensed, so I hope you add proper credit and the MIT license when you decide to publish your implmentation based off of libNeoAppleArchive's code, which was a product a lot of RE which I have worked on for years.\n");
         goto cleanup;
     } else {
-        /*
-         * PBZE / LZFSE
-         * PBZB / LZBITMAP
-         * PBZM / LZRAVEN
-         *
-         * These formats still require the generic in-memory decoder.
-         */
-        if ((uint64_t)archiveSize > SIZE_MAX) {
-            NEO_AA_LogError("archive too large for memory decoder\n");
-            goto cleanup;
-        }
-
-        size_t encodedSize = (size_t)archiveSize;
-
-        uint8_t *encodedData = malloc(encodedSize);
-
-        if (!encodedData) {
-            NEO_AA_ErrorHeapAlloc();
-            goto cleanup;
-        }
-
-        if (neo_fseeko(archive, 0, SEEK_SET) != 0 || neo_aa_read_exact(archive, encodedData, encodedSize)) {
-            free(encodedData);
-            NEO_AA_LogError("failed to read compressed archive\n");
-            goto cleanup;
-        }
-
-        NeoAAArchiveGeneric genericArchive = neo_aa_archive_generic_from_encoded_data(encodedSize, encodedData);
-
-        free(encodedData);
-
-        if (!genericArchive) {
-            NEO_AA_LogError("failed to decode compressed archive\n");
-            goto cleanup;
-        }
-
-#ifndef O_BINARY
-        int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL, 0600);
-#else
-        int tempFD = open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
-#endif
-
-        if (tempFD < 0) {
-            neo_aa_archive_plain_destroy_nozero(genericArchive->raw);
-            free(genericArchive);
-            NEO_AA_LogError("failed to create temporary archive\n");
-            goto cleanup;
-        }
-
-        if (neo_aa_archive_plain_writefd_err(genericArchive->raw, tempFD)) {
-            close(tempFD);
-            unlink(tempPath);
-
-            neo_aa_archive_plain_destroy_nozero(genericArchive->raw);
-            free(genericArchive);
-
-            NEO_AA_LogError("failed to write decoded RAW archive\n");
-            goto cleanup;
-        }
-
-        if (close(tempFD) != 0) {
-            unlink(tempPath);
-
-            neo_aa_archive_plain_destroy_nozero(genericArchive->raw);
-            free(genericArchive);
-
-            goto cleanup;
-        }
-
-        neo_aa_archive_plain_destroy_nozero(genericArchive->raw);
-        free(genericArchive);
+        NEO_AA_LogErrorF("archive compression type (%c) not yet supported\n",compressionType);
+        goto cleanup;
     }
 
     /* extract the raw, decompressed aar now that we decompressed it */
