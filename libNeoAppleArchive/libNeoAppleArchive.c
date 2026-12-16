@@ -1247,7 +1247,7 @@ void neo_aa_archive_plain_compress_write_path(NeoAAArchivePlain plain, int algor
 
 /* TODO: Experimental */
 /* Recursively archive directory contents */
-static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveItem *items, size_t *itemsCount, size_t *itemsMalloc, const char *basePath) {
+static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveItem **items, size_t *itemsCount, size_t *itemsMalloc, const char *basePath) {
     DIR *dir = opendir(dirPath);
     if (!dir) {
         NEO_AA_LogErrorF("Failed to open directory: %s\n", dirPath);
@@ -1273,14 +1273,15 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
 
         /* Check if we need to grow our items array */
         if (*itemsCount == *itemsMalloc) {
-            *itemsMalloc *= 2;
-            NeoAAArchiveItem *newItems = (NeoAAArchiveItem *)realloc(items, sizeof(NeoAAArchiveItem) * (*itemsMalloc));
+            size_t newCapacity = (*itemsMalloc) * 2;
+            NeoAAArchiveItem *newItems = (NeoAAArchiveItem *)realloc(*items, sizeof(NeoAAArchiveItem) * (*itemsMalloc));
             if (!newItems) {
                 NEO_AA_LogError("Failed to realloc items array\n");
                 closedir(dir);
                 return -1;
             }
-            items = newItems;
+            *items = newItems;
+            *itemsMalloc = newCapacity;
         }
 
 #ifdef O_SYMLINK
@@ -1336,7 +1337,7 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
                 continue;
             }
             
-            items[(*itemsCount)++] = item;
+            (*items)[(*itemsCount)++] = item;
             
             /* Recursively process subdirectory */
             int result = add_directory_contents_to_archive(fullPath, items, itemsCount, itemsMalloc, relativePath);
@@ -1368,7 +1369,7 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
                 continue;
             }
             
-            items[(*itemsCount)++] = item;
+            (*items)[(*itemsCount)++] = item;
 #endif
         } else if (S_ISREG(fileStat.st_mode)) {
             /* Handle regular file */
@@ -1410,7 +1411,7 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
             }
             
             neo_aa_archive_item_add_blob_data(item, (char *)fileData, fileSize);
-            items[(*itemsCount)++] = item;
+            (*items)[(*itemsCount)++] = item;
             free(fileData);
         }
     }
@@ -1511,7 +1512,7 @@ NeoAAArchivePlain neo_aa_archive_plain_from_directory(const char *dirPath) {
     }
     
     /* Process directory recursively */
-    int result = add_directory_contents_to_archive(dirPath, items, &itemsCount, &itemsMalloc, "");
+    int result = add_directory_contents_to_archive(dirPath, &items, &itemsCount, &itemsMalloc, "");
     if (result != 0) {
         NEO_AA_LogErrorF("add_directory_contents_to_archive returned %d\n",result);
         neo_aa_archive_item_list_destroy_nozero(items, itemsCount);
