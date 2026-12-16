@@ -213,40 +213,77 @@ NEO_INTERNAL_API int neo_aa_make_parent_directories(const char *root, const char
     free(wideRoot);
     free(wideRelative);
 
+    /* Convert to an absolute Windows path first. */
+    DWORD absoluteLen = GetFullPathNameW(fullPath, 0, NULL, NULL);
+
+    if (absoluteLen == 0) {
+        NEO_AA_LogErrorF("GetFullPathNameW failed with %lu\n", (unsigned long)GetLastError());
+        free(fullPath);
+        return -1;
+    }
+
+    wchar_t *absolutePath = malloc((size_t)absoluteLen * sizeof(wchar_t));
+
+    if (!absolutePath) {
+        free(fullPath);
+        return -1;
+    }
+
+    if (!GetFullPathNameW(fullPath, absoluteLen, absolutePath, NULL)) {
+        free(absolutePath);
+        free(fullPath);
+        return -1;
+    }
+
+    free(fullPath);
+
+    size_t absolutePathLen = wcslen(absolutePath);
+
+    /* Add extended-length path prefix. */
     const wchar_t *prefix;
     size_t prefixLen;
 
-    if (fullPath[0] == L'\\' && fullPath[1] == L'\\') {
+    if (absolutePath[0] == L'\\' && absolutePath[1] == L'\\') {
         prefix = L"\\\\?\\UNC\\";
         prefixLen = 8;
 
-        memmove(fullPath, fullPath + 2, (fullLen - 1) * sizeof(wchar_t));
-        fullLen -= 2;
+        memmove(absolutePath, absolutePath + 2, (absolutePathLen - 1) * sizeof(wchar_t));
+
+        absolutePathLen -= 2;
     } else {
         prefix = L"\\\\?\\";
         prefixLen = 4;
     }
 
-    if (fullLen > 32760) {
-        NEO_AA_LogError("path exceeds Windows extended path limit\n");
-        free(fullPath);
-        return -1;
-    }
-
-    wchar_t *longPath = malloc((prefixLen + fullLen + 1) * sizeof(wchar_t));
+    wchar_t *longPath = malloc((prefixLen + absolutePathLen + 1) * sizeof(wchar_t));
 
     if (!longPath) {
-        free(fullPath);
+        free(absolutePath);
         return -1;
     }
 
     memcpy(longPath, prefix, prefixLen * sizeof(wchar_t));
-    memcpy(longPath + prefixLen, fullPath,
-           (fullLen + 1) * sizeof(wchar_t));
 
-    free(fullPath);
+    memcpy(longPath + prefixLen, absolutePath, (absolutePathLen + 1) * sizeof(wchar_t));
 
-    size_t scanOffset = prefixLen + rootLen + (size_t)addSeparator;
+    free(absolutePath);
+
+    size_t scanOffset;
+
+    if (wcsncmp(longPath, L"\\\\?\\UNC\\", 8) == 0) {
+        /* Skip UNC server and share components. */
+        wchar_t *p = wcschr(longPath + 8, L'\\');
+
+        if (!p || !(p = wcschr(p + 1, L'\\'))) {
+            free(longPath);
+            return -1;
+        }
+
+        scanOffset = (size_t)(p - longPath) + 1;
+    } else {
+        /* Skip \\?\C:\ */
+        scanOffset = 7;
+    }
 
     for (wchar_t *p = longPath + scanOffset; *p; ++p) {
         if (*p != L'\\') {

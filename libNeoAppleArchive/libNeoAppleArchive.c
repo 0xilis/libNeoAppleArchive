@@ -961,7 +961,7 @@ static int neo_write_all(int fd, const void *data, size_t size) {
     const uint8_t *ptr = data;
 
     while (size > 0) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WIN32)
         unsigned int chunk = size > INT_MAX ? INT_MAX : (unsigned int)size;
         int written = _write(fd, ptr, chunk);
 #else
@@ -1242,23 +1242,35 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
         /* On macOS but not Linux, O_SYMLINK behaves like O_NOFOLLOW,
          *  O_NOFOLLOW makes open() fail on symlinks...
          */
-        int fd = open(fullPath, O_RDONLY | O_SYMLINK);
+        int fd = open(fullPath, O_RDONLY | O_SYMLINK
 #elif defined(O_NOFOLLOW)
-        int fd = open(fullPath, O_RDONLY | O_NOFOLLOW);
+        int fd = open(fullPath, O_RDONLY | O_NOFOLLOW
 #else
         /* Windows does not have symlinks thus compiling for mingw lacks O_NOFOLLOW */
-        int fd = open(fullPath, O_RDONLY);
+        int fd = open(fullPath, O_RDONLY
 #endif
+#ifdef O_BINARY
+        | O_BINARY
+#endif
+        );
 
         struct stat fileStat;
         if (fstat(fd, &fileStat) < 0) {
+#if defined(_WIN32) || defined(WIN32)
+            if (stat(fullPath, &fileStat) < 0) {
+                perror("Failed to get file info");
+                continue;
+            }
+#else
             perror("Failed to get file info");
             continue;
+#endif
         }
 
         NeoAAHeader header = neo_aa_header_create();
         if (!header) {
             NEO_AA_LogErrorF("Failed to create header for %s\n", fullPath);
+            if (fd != -1) { close(fd); };
             continue;
         }
 
@@ -1267,19 +1279,21 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
         if (fileStat.st_uid != (uid_t)-1) {
             if (neo_aa_header_set_field_uint_err(header, NEO_AA_FIELD_C("UID"), 2, (unsigned short)fileStat.st_uid)) {
                 NEO_AA_LogError("failed to set uid field\n");
+                if (fd != -1) { close(fd); };
                 continue;
             }
         }
         if (fileStat.st_gid != (gid_t)-1) {
             if (neo_aa_header_set_field_uint_err(header, NEO_AA_FIELD_C("GID"), 1, (unsigned char)fileStat.st_gid)) {
                 NEO_AA_LogError("failed to set gid field\n");
+                if (fd != -1) { close(fd); };
                 continue;
             }
         }
 #endif
 
         if (S_ISDIR(fileStat.st_mode)) {
-            close(fd);
+            if (fd != -1) { close(fd); };
             /* Handle directory */
             neo_aa_header_set_field_string(header, NEO_AA_FIELD_C("PAT"), strlen(relativePath), relativePath);
             neo_aa_header_set_field_uint(header, NEO_AA_FIELD_C("TYP"), 1, 'D');
@@ -1301,7 +1315,7 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
             }
 #if !(defined(_WIN32) || defined(WIN32))
         } else if (S_ISLNK(fileStat.st_mode)) {
-            close(fd);
+            if (fd != -1) { close(fd); };
             /* Handle symlink */
             char symlinkTarget[1024];
             ssize_t len = readlink(fullPath, symlinkTarget, sizeof(symlinkTarget) - 1);
