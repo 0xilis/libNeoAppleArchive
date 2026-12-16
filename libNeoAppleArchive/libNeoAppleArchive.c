@@ -1274,7 +1274,7 @@ static int add_directory_contents_to_archive(const char *dirPath, NeoAAArchiveIt
         /* Check if we need to grow our items array */
         if (*itemsCount == *itemsMalloc) {
             size_t newCapacity = (*itemsMalloc) * 2;
-            NeoAAArchiveItem *newItems = (NeoAAArchiveItem *)realloc(*items, sizeof(NeoAAArchiveItem) * (*itemsMalloc));
+            NeoAAArchiveItem *newItems = (NeoAAArchiveItem *)realloc(*items, sizeof(NeoAAArchiveItem) * newCapacity);
             if (!newItems) {
                 NEO_AA_LogError("Failed to realloc items array\n");
                 closedir(dir);
