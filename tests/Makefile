@@ -1,10 +1,16 @@
 buildDir = build
 OS := $(shell if [ -n "$$OS" ]; then echo "$$OS"; else uname; fi)
-CFLAGS += -fPIC -Wall -pedantic -Wextra -I../libNeoAppleArchive -g -fsanitize=address -I/opt/homebrew/opt/openssl@3/include
+CFLAGS += -fPIC -Wall -pedantic -Wextra -I../libNeoAppleArchive -I/opt/homebrew/opt/openssl@3/include
 ifeq ($(OS),Darwin) 
   CC ?= clang
 else
   CC ?= gcc
+endif
+
+ifeq ($(OS),Windows_NT) 
+  # AddressSanitizer not available on Windows under ucrt64
+else
+  CFLAGS += -g -fsanitize=address
 endif
 
 NEOAPPLEARCHIVE_DIR = ../
