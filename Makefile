@@ -85,7 +85,7 @@ output: $(buildDir) $(libzbitmapBuildDir)
 		-Lbuild/lzfse/lib -llzfse \
 		-Lbuild/libzbitmap/lib -lzbitmap \
 		$(LDFLAGS) $(or $(shell pkg-config --libs liblzma 2>/dev/null),-llzma) \
-		-lcrypto -lz -lssl
+		-lcrypto -lz -lssl $(CFLAGS)
 
 $(libzbitmapBuildDir):
 	@echo "Creating libzbitmap Directory"
